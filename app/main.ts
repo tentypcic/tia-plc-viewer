@@ -1,3 +1,4 @@
+import { blockDialog } from "./block-dialog";
 import { blockIcon } from "./block-icons";
 import { inspect } from "./inspection";
 import type { TiaReference } from "./tia";
@@ -141,6 +142,8 @@ function authorCredit() {
   return footer;
 }
 function label(n: PlcNode) {
+  if (n.kind === "block" && n.blockNumber)
+    return n.name + " [" + n.blockType + n.blockNumber + "]";
   return (
     (
       {
@@ -369,6 +372,23 @@ function nodeForm(kind: PlcNode["kind"], node?: PlcNode) {
       .filter((n) => n.kind === "group" && !forbidden.has(n.id))
       .map((n) => ({ value: n.id, label: pathName(p, n.id) })),
   ];
+  if (kind === "block" && (!node || node.blockNumber)) {
+    blockDialog(p, node, selected, options, lang, async (entry, open) => {
+      const index = p.nodes.findIndex((n) => n.id === entry.id);
+      if (index < 0) p.nodes.push(entry);
+      else p.nodes[index] = entry;
+      if (open) {
+        selected = entry.id;
+        let parent = entry.parentId;
+        while (parent) {
+          expanded.add(parent);
+          parent = p.nodes.find((n) => n.id === parent)?.parentId ?? null;
+        }
+      }
+      await commit(p);
+    });
+    return;
+  }
   const parent = selectField(
     t("parent"),
     options,
@@ -2015,6 +2035,7 @@ function renderNodeHeader(
     line,
     n.kind === "group" ? el("span", "type-badge", t("group")) : blockIcon(n),
     el("h2", "", label(n)),
+    n.blockLanguage ? el("span", "type-badge", n.blockLanguage) : null,
     ...(edit
       ? [button(t("edit"), () => nodeForm(n.kind, n), "button small")]
       : []),

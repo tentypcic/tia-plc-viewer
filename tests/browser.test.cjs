@@ -117,7 +117,7 @@ async function addNode(page, kind, name) {
     assert.equal(await page.getByLabel(label, { exact: true }).count(), 0);
   await page.getByLabel("Nazwa", { exact: true }).fill(name);
   if (kind === "block")
-    await page.getByLabel("Typ bloku", { exact: true }).selectOption("FC");
+    await page.getByRole("radio", { name: "FC", exact: true }).check();
   await page.getByRole("button", { name: "Zapisz", exact: true }).click();
   await page.locator(".node-title-line h2").filter({ hasText: name }).waitFor();
 }
@@ -546,6 +546,7 @@ test("node rename and deletion, structure reset and history recovery preserve sa
     .click();
   await page.getByLabel("Nazwa", { exact: true }).fill("FC_After");
   await page.getByLabel("Opis", { exact: true }).fill("Block description");
+  await page.locator(".block-more summary").click();
   await page
     .getByLabel("Notatki", { exact: true })
     .fill("Notes retained in snapshot");
@@ -784,6 +785,64 @@ test("PLC folders, UDT and tag icons stay distinct after collapsing groups", asy
   await tree.getByText("UDT_LineInfo", { exact: true }).click();
   await page.locator(".node-title-line .udt.tree-symbol").waitFor();
   assert.equal(await page.locator(".tia-tag-icon").count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+test("Block dialog handles XML numbers, manual collisions, language, safety and open preference", async () => {
+  const { context, page, errors } = await setup();
+  await page.getByText("Wczytaj przykład", { exact: true }).click();
+  await editing(page);
+  const add = page.getByRole("button", { name: "+ Blok", exact: true });
+  const d = page.locator("dialog.block-dialog");
+  const choose = (name) => d.getByRole("radio", { name, exact: true }).check();
+  const field = (name) => d.getByLabel(name, { exact: true });
+  const save = d.getByRole("button", { name: "Zapisz", exact: true });
+  await add.click();
+  await field("Nazwa").fill("Sterowanie");
+  await choose("OB");
+  assert.equal(await field("Numer").inputValue(), "2");
+  await choose("FB");
+  assert.equal(await field("Numer").inputValue(), "1");
+  await field("Język").selectOption("SCL");
+  await choose("DB");
+  assert.equal(await field("Język").isVisible(), false);
+  await choose("UDT");
+  assert.equal(await field("Numer").isVisible(), false);
+  assert.equal(
+    await field("Lokalizacja").locator("option:checked").textContent(),
+    "Typy danych PLC",
+  );
+  await choose("FB");
+  assert.equal(await field("Język").inputValue(), "SCL");
+  await field("Blok bezpieczeństwa (F)").check();
+  assert.equal(await field("Język").inputValue(), "F-LAD");
+  await field("Blok bezpieczeństwa (F)").uncheck();
+  await choose("Ręcznie");
+  await field("Numer").fill("07");
+  await save.click();
+  await d.getByRole("alert").filter({ hasText: "FB7" }).waitFor();
+  await field("Numer").fill("15");
+  await save.click();
+  await page
+    .locator(".node-title-line h2")
+    .filter({ hasText: "Sterowanie [FB15]" })
+    .waitFor();
+  await add.click();
+  await field("Nazwa").fill("Pompa");
+  await field("Dodaj i otwórz").uncheck();
+  await save.click();
+  await d.waitFor({ state: "detached" });
+  assert.match(
+    await page.locator(".node-title-line h2").innerText(),
+    /Sterowanie/,
+  );
+  await page.reload();
+  await page.getByRole("treeitem").filter({ hasText: "Pompa [FB1]" }).waitFor();
+  const item = (await getProjects(page))[0].nodes.find(
+    (n) => n.name === "Sterowanie",
+  );
+  assert.equal(item.blockNumber, 15);
+  assert.equal(item.blockLanguage, "SCL");
   assert.deepEqual(errors, []);
   await context.close();
 });

@@ -2121,3 +2121,250 @@ button.tia-reference-link {
   margin-right: 6px;
   background: url("./plc-tag.svg") center/contain no-repeat;
 }
+
+.block-dialog {
+  width: min(790px, 96vw);
+  max-height: 94dvh;
+}
+.block-dialog .dialog-head {
+  padding: 12px 22px;
+}
+.block-form [hidden] {
+  display: none !important;
+}
+.block-form .field > span {
+  color: var(--text);
+  font-size: 12px;
+}
+.block-name {
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.block-layout {
+  display: grid;
+  grid-template-columns: 198px minmax(0, 1fr);
+}
+.block-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+.type-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  min-height: 54px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.type-tile:hover {
+  background: var(--surface2);
+}
+.type-tile:has(:checked) {
+  background: var(--accentsoft);
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.type-tile input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+.type-tile:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.type-tile .node-icon {
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  background: none;
+}
+.type-tile .node-icon::after {
+  content: none;
+}
+.type-tile .node-icon::before,
+.type-tile .node-icon svg {
+  width: 32px;
+  height: 32px;
+}
+.type-caption {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+.type-caption b {
+  font-size: 13px;
+}
+.block-settings {
+  padding: 20px 22px;
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.block-settings .field,
+.block-params > * {
+  min-width: 0;
+}
+.block-info {
+  min-height: 59px;
+}
+.block-summary {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.block-help,
+.block-more p {
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 5px 0 0;
+  color: var(--muted);
+}
+.block-params {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+.block-params > .field {
+  flex: 1;
+}
+.number-box {
+  flex: 1.65;
+  display: grid;
+  grid-template-columns: minmax(75px, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.number-modes {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+.number-modes label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.number-modes input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.number-box input:disabled {
+  background: var(--surface2);
+  color: var(--muted);
+  opacity: 1;
+}
+.block-form .field:has(input[type="checkbox"]) {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+  cursor: pointer;
+}
+.block-form input[type="checkbox"] {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+}
+.block-settings textarea {
+  min-height: 80px;
+}
+.block-more {
+  border-top: 1px solid var(--line);
+  padding: 11px 22px;
+}
+.block-more summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+.block-more .field {
+  margin-top: 12px;
+}
+.block-form .dialog-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  margin: 0;
+  padding: 12px 22px;
+  z-index: 2;
+}
+.block-form .dialog-actions label {
+  margin-right: auto;
+}
+.block-form .dialog-error {
+  margin: 4px 22px 10px;
+}
+@media (max-width: 670px) {
+  .block-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .block-choices {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 2px;
+    padding: 7px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .type-tile {
+    padding: 4px 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+  }
+  .type-caption span {
+    display: none;
+  }
+  .type-caption b {
+    font-size: 10px;
+  }
+  .type-tile .node-icon,
+  .type-tile .node-icon::before,
+  .type-tile .node-icon svg {
+    width: 26px;
+    height: 26px;
+    min-width: 0;
+  }
+  .block-settings,
+  .block-name,
+  .block-more,
+  .block-form .dialog-actions {
+    padding: 12px;
+  }
+  .block-params {
+    gap: 9px;
+  }
+  .number-box {
+    grid-template-columns: 1fr;
+  }
+  .number-modes {
+    grid-column: 1/-1;
+  }
+  .block-form .dialog-actions {
+    flex-wrap: wrap;
+  }
+  .block-form .dialog-actions .button {
+    padding: 8px 10px;
+  }
+}
+.block-dialog .field :is(input, textarea, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.block-dialog .number-box input[aria-invalid="true"] {
+  border-color: var(--danger);
+  outline-color: var(--danger);
+}

@@ -7,6 +7,8 @@ export type Node = {
   name: string;
   description: string;
   blockType: BlockType;
+  blockNumber?: number;
+  blockLanguage?: string;
   safety: boolean;
   notes: string;
   alarmCode: string;
@@ -165,6 +167,20 @@ export function validateProject(value: unknown): asserts value is Project {
       "sequence",
     ])
       str(n[k]);
+    if (
+      n.blockNumber !== undefined &&
+      (!Number.isInteger(n.blockNumber) ||
+        n.blockNumber < 1 ||
+        n.blockNumber > 65535)
+    )
+      throw Error("Invalid block number");
+    if (
+      n.blockLanguage !== undefined &&
+      !["LAD", "FBD", "SCL", "STL", "GRAPH", "F-LAD", "F-FBD"].includes(
+        n.blockLanguage,
+      )
+    )
+      throw Error("Invalid block language");
     if (!n.name.trim()) throw Error("Empty node name");
     if (n.parentId !== null) id(n.parentId);
     nodes.set(n.id, n as Node);
@@ -273,6 +289,8 @@ export function removeNode(p: Project, id: string) {
 export function textIndex(p: Project, n: Node) {
   return [
     n.name,
+    n.blockNumber ? n.blockType + n.blockNumber : "",
+    n.blockLanguage,
     n.description,
     n.notes,
     n.alarmCode,
@@ -298,6 +316,8 @@ export function projectSearchIndex(p: Project) {
       n.id,
       [
         n.name,
+        n.blockNumber ? n.blockType + n.blockNumber : "",
+        n.blockLanguage,
         n.description,
         n.notes,
         n.alarmCode,
