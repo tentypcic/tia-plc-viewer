@@ -1,3 +1,5 @@
+import { inspect } from "./inspection";
+import type { TiaReference } from "./tia";
 import "./style.css";
 import {
   tiaView,
@@ -245,6 +247,12 @@ async function openProject(id: string, nodeId?: string) {
     return;
   }
   projects = await repo.list();
+  if (current?.id !== id) {
+    past.length = future.length = 0;
+    dock = undefined;
+    split = undefined;
+    views.clear();
+  }
   current = projects.find((p) => p.id === id);
   if (!current) throw Error(t("selectProject"));
   selected = nodeId || null;
@@ -291,7 +299,8 @@ async function openExample() {
     try {
       await repo.save(example, project?.revision ?? null);
     } catch (error) {
-      if (!(error instanceof Error) || error.message !== "CONFLICT") throw error;
+      if (!(error instanceof Error) || error.message !== "CONFLICT")
+        throw error;
     }
     project = await repo.get(id);
   }
@@ -500,8 +509,10 @@ function menu(
   const above = (anchor?.top ?? y) - m.offsetHeight - 6;
   const top =
     y + 6 + m.offsetHeight > innerHeight - 8 && above >= 8 ? above : y + 6;
-  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + "px";
-  m.style.top = Math.max(8, Math.min(top, innerHeight - m.offsetHeight - 8)) + "px";
+  m.style.left =
+    Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + "px";
+  m.style.top =
+    Math.max(8, Math.min(top, innerHeight - m.offsetHeight - 8)) + "px";
   (m.firstElementChild as HTMLElement)?.focus({ preventScroll: true });
   document.addEventListener(
     "pointerdown",
@@ -608,8 +619,8 @@ function nodeActions(n: PlcNode) {
     },
   ];
 }
-async function importFile() {
-  const [file] = await pick(".json,.zip");
+async function importFile(source?: File) {
+  const file = source ?? (await pick(".json,.zip,.xml,.scl"))[0];
   if (!file) return;
   const content = el("div", "dialog-body");
   content.append(el("p", "muted", t("importHint")));
@@ -639,7 +650,8 @@ async function importFile() {
         errorMessage.hidden = true;
         errorMessage.textContent = "";
         try {
-          const parsed = await readImport(file);
+          const warnings: string[] = [];
+          const parsed = await readImport(file, warnings);
           const data =
             mode.input.value === "copy"
               ? copyImport(parsed.projects, parsed.assets)
@@ -657,9 +669,29 @@ async function importFile() {
           d.close();
           await refresh();
           notify(t("importSuccess"));
+          if (warnings.length) {
+            const report = el("div", "dialog-body");
+            report.append(
+              el(
+                "p",
+                "",
+                (lang === "pl"
+                  ? "Pliki zachowane jako źródło"
+                  : "Files kept as source") +
+                  " · " +
+                  warnings.length +
+                  " / " +
+                  parsed.projects[0].documents.length,
+              ),
+            );
+            for (const warning of warnings)
+              report.append(el("p", "muted", warning));
+            modal(lang === "pl" ? "Raport importu" : "Import report", report);
+          }
         } catch (error) {
           errorMessage.textContent =
-            t("error") + ": " +
+            t("error") +
+            ": " +
             (error instanceof Error ? error.message : String(error));
           errorMessage.hidden = false;
           errorMessage.focus();
@@ -740,7 +772,12 @@ async function compareImport() {
 function vciGuide() {
   const body = el("div", "dialog-body vci-guide");
   const steps = el("ol");
-  for (const key of ["vciWorkspace", "vciFormat", "vciExport", "vciImport"] as const)
+  for (const key of [
+    "vciWorkspace",
+    "vciFormat",
+    "vciExport",
+    "vciImport",
+  ] as const)
     steps.append(el("li", "", t(key)));
   const screenshot = el("img");
   screenshot.src = new URL(
@@ -787,7 +824,94 @@ function help() {
   );
   const d = modal(t("helpTitle"), body);
 }
+type Position = {
+  id: string;
+  top: number;
+  left: number;
+  folds: boolean[];
+  zoom: string;
+  horizontal: number[];
+};
+const views = new Map<string, Position>();
+const past: Position[] = [],
+  future: Position[] = [];
+let split: string | undefined;
+let dock: HTMLElement | undefined;
+let dragging = "";
+function capture() {
+  const viewer = root.querySelector<HTMLElement>(".viewer");
+  const id = viewer?.dataset.doc;
+  if (!viewer || !id) return;
+  const state = {
+    id,
+    top: viewer.scrollTop,
+    left: viewer.scrollLeft,
+    folds: [
+      ...viewer.querySelectorAll<HTMLDetailsElement>(".tia-view>details"),
+    ].map((e) => e.open),
+    zoom:
+      viewer.querySelector<HTMLSelectElement>(".tia-network-tools select")
+        ?.value || "",
+    horizontal: [...viewer.querySelectorAll<HTMLElement>(".tia-network")].map(
+      (n) => n.scrollLeft,
+    ),
+  };
+  views.set(id, state);
+  return state;
+}
+function travel(from: Position[], to: Position[]) {
+  const dest = from.pop();
+  if (!dest) return;
+  const here = capture();
+  if (here) to.push(here);
+  openDoc(dest.id, false, dest);
+}
+function jump(r: TiaReference) {
+  const here = capture();
+  if (here && here.id === r.docId) {
+    past.push(here);
+    if (past.length > 150) past.shift();
+    future.length = 0;
+  }
+  openDoc(r.docId);
+  requestAnimationFrame(() => {
+    const viewer = root.querySelector<HTMLElement>(".viewer");
+    if (viewer?.dataset.doc !== r.docId) return;
+    if (r.line) {
+      const code = viewer.querySelector<HTMLElement>("pre");
+      if (code) {
+        code.style.whiteSpace = "pre";
+        viewer.scrollTop =
+          code.getBoundingClientRect().top -
+          viewer.getBoundingClientRect().top +
+          viewer.scrollTop +
+          (r.network - 1) * parseFloat(getComputedStyle(code).lineHeight) -
+          viewer.clientHeight / 3;
+      }
+      return;
+    }
+    const target = viewer.querySelector<HTMLDetailsElement>(
+      '[data-network="' + r.network + '"]',
+    );
+    if (!target) return;
+    target.open = true;
+    target.classList.add("xref-target");
+    const label = [...target.querySelectorAll<SVGElement>(".tia-operand")].find(
+      (e) => e.getAttribute("aria-label") === "Cross-reference: " + r.symbol,
+    );
+    label?.classList.add("xref-hit");
+    (label || target).scrollIntoView({ block: "center", inline: "nearest" });
+  });
+}
 function render() {
+  capture();
+  if (!current) {
+    views.clear();
+    past.length = 0;
+    future.length = 0;
+    split = undefined;
+    dock = undefined;
+  }
   pdfDispose?.();
   pdfDispose = undefined;
   contentEpoch++;
@@ -871,7 +995,11 @@ function render() {
   searchWrap.append(
     el("span", "search-icon", "⌕"),
     search,
-    el("kbd", "", "⌘ K"),
+    el(
+      "kbd",
+      "",
+      /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K",
+    ),
   );
   append(header, identity, searchWrap, el("span", "local-badge", t("local")));
   body.append(header);
@@ -949,12 +1077,36 @@ function renderCatalog(main: HTMLElement) {
       tools,
       button(t("example"), openExample),
       button(t("vciGuide"), vciGuide),
-      button("↥ " + t("import"), importFile),
+      button("↥ " + t("import"), () => importFile()),
       button("↓ " + t("backup"), async () =>
         download("plc-viewer-backup.zip", await exportZip(projects, repo)),
       ),
       button("+ " + t("newProject"), () => projectForm(), "button primary"),
     );
+  if (!projects.length && !trash) tools.children[3]?.remove();
+  if (!trash) {
+    main.ondragover = (e) => {
+      e.preventDefault();
+      main.classList.add("drop-ready");
+    };
+    main.ondragleave = (e) => {
+      if (!main.contains(e.relatedTarget as Node))
+        main.classList.remove("drop-ready");
+    };
+    main.ondrop = (e) => {
+      e.preventDefault();
+      main.classList.remove("drop-ready");
+      const files = e.dataTransfer?.files;
+      if (files?.length === 1) void importFile(files[0]);
+      else
+        notify(
+          lang === "pl"
+            ? "Upuść jeden plik ZIP, XML, SCL lub JSON"
+            : "Drop one ZIP, XML, SCL or JSON",
+          true,
+        );
+    };
+  }
   append(heading, title, tools);
   main.append(heading);
   const list = projects
@@ -984,10 +1136,12 @@ function renderCatalog(main: HTMLElement) {
       ...(trash
         ? []
         : [
-            button(
-              "+ " + t("newProject"),
-              () => projectForm(),
-              "button primary",
+            el(
+              "small",
+              "muted",
+              lang === "pl"
+                ? "Przeciągnij tu ZIP, XML, SCL lub JSON"
+                : "Drop ZIP, XML, SCL or JSON here",
             ),
           ]),
     );
@@ -1339,29 +1493,34 @@ function renderWorkspace(main: HTMLElement) {
     button(
       "•••",
       (event) =>
-        menu(p.name, [
-          ...projectActions(p).filter(
-            (a) =>
-              edit || ["export", "exportZip", "backup", "history"].includes(a.key),
-          ),
-          { key: "compare", action: compareImport },
-          ...(edit
-            ? [
-                {
-                  key: "reset" as Key,
-                  danger: true,
-                  action: () =>
-                    confirmAction(t("confirmReset"), async () => {
-                      const next = clone(p);
-                      next.nodes = [];
-                      next.documents = [];
-                      selected = null;
-                      await commit(next);
-                    }),
-                },
-              ]
-            : []),
-        ], event),
+        menu(
+          p.name,
+          [
+            ...projectActions(p).filter(
+              (a) =>
+                edit ||
+                ["export", "exportZip", "backup", "history"].includes(a.key),
+            ),
+            { key: "compare", action: compareImport },
+            ...(edit
+              ? [
+                  {
+                    key: "reset" as Key,
+                    danger: true,
+                    action: () =>
+                      confirmAction(t("confirmReset"), async () => {
+                        const next = clone(p);
+                        next.nodes = [];
+                        next.documents = [];
+                        selected = null;
+                        await commit(next);
+                      }),
+                  },
+                ]
+              : []),
+          ],
+          event,
+        ),
       "icon-button",
       t("more"),
     ),
@@ -1404,7 +1563,38 @@ function renderWorkspace(main: HTMLElement) {
     const doc = p.documents.find((d) => d.id === id);
     if (!doc) continue;
     const tab = el("div", "tab" + (activeDoc === id ? " active" : ""));
-    const open = button(doc.name, () => openDoc(id), "tab-label");
+    const title = /\.xml$/i.test(doc.name)
+      ? p.nodes.find((n) => n.id === doc.nodeId)?.name
+      : undefined;
+    const open = button(
+      title || doc.name,
+      () => openDoc(id),
+      "tab-label",
+      doc.name,
+    );
+    tab.draggable = true;
+    tab.ondragstart = () => {
+      dragging = id;
+    };
+    tab.ondragend = () => {
+      dragging = "";
+    };
+    tab.ondragover = (e) => e.preventDefault();
+    tab.ondrop = (e) => {
+      e.preventDefault();
+      if (!dragging || !tabs.includes(dragging)) return;
+      const index = tabs.indexOf(id);
+      tabs = tabs.filter((x) => x !== dragging);
+      tabs.splice(index, 0, dragging);
+      dragging = "";
+      render();
+    };
+    tab.onauxclick = (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        tab.querySelector<HTMLButtonElement>(".tab-close")?.click();
+      }
+    };
     open.setAttribute("role", "tab");
     open.setAttribute("aria-selected", String(activeDoc === id));
     append(
@@ -1445,10 +1635,105 @@ function renderWorkspace(main: HTMLElement) {
     t("closeOtherTabsHint"),
   );
   closeOthers.disabled = !activeDoc || tabs.length < 2;
-  tabsBar.append(tabbar, closeOthers);
+  const tr = (pl: string, en: string) => (lang === "pl" ? pl : en);
+  const prev = button(
+    "←",
+    () => travel(past, future),
+    "nav-key",
+    tr("Wstecz", "Back") + " (Alt+←)",
+  );
+  const next = button(
+    "→",
+    () => travel(future, past),
+    "nav-key",
+    tr("Dalej", "Forward") + " (Alt+→)",
+  );
+  prev.disabled = !past.length;
+  next.disabled = !future.length;
+  const toggleTree = button(
+    "◧",
+    () => {
+      main.classList.toggle("compact-tree");
+      setting("compactTree", main.classList.contains("compact-tree"));
+    },
+    "nav-key",
+    tr("Pokaż lub ukryj drzewo", "Toggle tree"),
+  );
+  main.classList.toggle("compact-tree", !!setting("compactTree"));
+  const side = button(
+    "◫",
+    () => {
+      split = split ? undefined : activeDoc || undefined;
+      render();
+    },
+    "nav-key",
+    tr("Przypnij lub zamknij drugi widok", "Pin or close second view"),
+  );
+  side.disabled =
+    !split && !p.documents.find((d) => d.id === activeDoc && d.text);
+  const analysis = button(
+    tr("Analiza", "Analysis"),
+    () => inspect(p, lang === "pl", jump, openDoc),
+    "nav-key",
+  );
+  tabsBar.append(toggleTree, prev, next, tabbar, analysis, side, closeOthers);
   center.append(tabsBar);
   const viewer = el("div", "viewer");
-  center.append(viewer);
+  viewer.dataset.doc = activeDoc || "";
+  const panes = el("div", "view-panes");
+  panes.append(viewer);
+  center.append(panes);
+  const pinned = p.documents.find((d) => d.id === split && d.text);
+  if (pinned) {
+    const panel = el("section", "pinned-view");
+    const bar = el("div", "pinned-head");
+    bar.append(
+      el("strong", "", pinned.name),
+      button(
+        "×",
+        () => {
+          split = undefined;
+          render();
+        },
+        "nav-key",
+        t("close"),
+      ),
+    );
+    panel.append(bar);
+    try {
+      const view = /\.xml$/i.test(pinned.name)
+        ? tiaView(pinned.text!, lang, undefined, tiaSymbolIndex(p))
+        : el("pre", "code-view", pinned.text!);
+      panel.append(view);
+    } catch {
+      panel.append(el("pre", "code-view", pinned.text!));
+    }
+    panes.append(panel);
+  }
+  if (dock) center.append(dock);
+  requestAnimationFrame(() => {
+    if (!viewer.isConnected) return;
+    tabbar
+      .querySelector(".active")
+      ?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    const state = views.get(viewer.dataset.doc!);
+    if (!state) return;
+    viewer
+      .querySelectorAll<HTMLDetailsElement>(".tia-view>details")
+      .forEach((e, i) => (e.open = state.folds[i] ?? true));
+    const zoom = viewer.querySelector<HTMLSelectElement>(
+      ".tia-network-tools select",
+    );
+    if (zoom && state.zoom) {
+      zoom.value = state.zoom;
+      zoom.dispatchEvent(new Event("change"));
+    }
+    viewer.scrollTop = state.top;
+    viewer.scrollLeft = state.left;
+    viewer
+      .querySelectorAll<HTMLElement>(".tia-network")
+      .forEach((n, i) => (n.scrollLeft = state.horizontal[i] || 0));
+  });
   const node = p.nodes.find((n) => n.id === selected);
   const doc = p.documents.find((d) => d.id === activeDoc);
   const heading = el("div", "viewer-heading");
@@ -1507,9 +1792,17 @@ function chooseNode(n: PlcNode) {
     render();
   }
 }
-function openDoc(id: string) {
+function openDoc(id: string, record = true, restore?: Position) {
   const doc = current?.documents.find((d) => d.id === id);
   if (!doc) return;
+  if (record && activeDoc !== id) {
+    const state = capture();
+    if (state) {
+      past.push(state);
+      if (past.length > 150) past.shift();
+    }
+    future.length = 0;
+  }
   selected = doc.nodeId;
   activeDoc = id;
   if (!tabs.includes(id)) tabs.push(id);
@@ -1519,6 +1812,7 @@ function openDoc(id: string) {
     node = current!.nodes.find((n) => n.id === node!.parentId);
   }
   render();
+  if (restore) views.set(id, restore);
 }
 function crossReference(node: PlcNode, operand?: string) {
   const p = current!;
@@ -1545,12 +1839,47 @@ function crossReference(node: PlcNode, operand?: string) {
     "p",
     "muted",
     lang === "pl"
-      ? "Odwołania w zaimportowanych sieciach XML. R: odczyt, W: zapis, ?: nierozpoznane. Zmienne #lokalne są wyszukiwane w bieżącym bloku. Podaj pełną nazwę; nazwa DB obejmuje też jego pola."
-      : "References in imported XML networks. R: read, W: write, ?: unknown. #Locals are scoped to this block. Enter a full name; DB names include their members.",
+      ? "Odwołania XML i częściowa analiza SCL. R: odczyt, W: zapis, ?: nierozpoznane. Zmienne #lokalne są wyszukiwane w bieżącym bloku. Podaj pełną nazwę; nazwa DB obejmuje też jego pola."
+      : "XML references and partial SCL analysis. R: read, W: write, ?: unknown. #Locals are scoped to this block. Enter a full name; DB names include their members.",
   );
-  body.append(search.wrap, hint, results);
+  const filter = selectField(
+    lang === "pl" ? "Dostęp" : "Access",
+    ["All", "R", "W", "CALL", "INSTANCE", "?"].map((value) => ({
+      value,
+      label: value === "All" && lang === "pl" ? "Wszystkie" : value,
+    })),
+    "All",
+  );
+  const fields = el("div", "xref-fields");
+  fields.append(search.wrap, filter.wrap);
+  body.append(fields, hint, results);
   const actions = el("div", "dialog-actions");
   const dialog = modal("Cross-reference", body, actions);
+  const pin = () => {
+    dock?.remove();
+    dock = el("section", "reference-dock");
+    fields.append(
+      button(
+        "×",
+        () => {
+          dock?.remove();
+          dock = undefined;
+        },
+        "nav-key",
+        t("close"),
+      ),
+    );
+    dock.append(fields, results);
+    root.querySelector(".statusbar")?.before(dock);
+    dialog.close();
+    search.input.focus();
+  };
+  actions.append(
+    button(lang === "pl" ? "Przypnij na dole" : "Dock below", pin),
+  );
+  const oldDock = !!dock;
+  dock?.remove();
+  dock = undefined;
   const onBackdrop = (event: MouseEvent) => {
     if (event.target !== dialog) return false;
     const { left, top, right, bottom } = dialog.getBoundingClientRect();
@@ -1576,54 +1905,64 @@ function crossReference(node: PlcNode, operand?: string) {
       index.references,
       search.input.value,
       node.id,
+    ).filter(
+      (r) =>
+        filter.input.value === "All" ||
+        r.usage.split(/[,/ ]+/).includes(filter.input.value),
     );
     results.append(
       el(
-        "p",
+        "small",
         "muted",
-        `${matches.length} ${lang === "pl" ? "odwołań" : "references"} · XML`,
+        (lang === "pl" ? "Wyniki" : "Results") +
+          " · " +
+          matches.length +
+          " · XML / SCL",
       ),
     );
-    for (const r of matches.slice(0, 500)) {
-      results.append(
-        button(
-          `${r.symbol} · ${r.usage} · ${r.block} · ${lang === "pl" ? "Sieć" : "Network"} ${r.network}`,
+    let offset = 0;
+    const more = () => {
+      for (const r of matches.slice(offset, offset + 150)) {
+        const item = button(
+          r.symbol +
+            " · " +
+            r.usage +
+            " · " +
+            r.block +
+            " · " +
+            (r.line ? "L" : lang === "pl" ? "Sieć " : "Network ") +
+            r.network,
           () => {
-            dialog.close();
-            openDoc(r.docId);
-            requestAnimationFrame(() => {
-              const target = document.querySelector<HTMLDetailsElement>(
-                `.tia-view [data-network="${r.network}"]`,
-              );
-              if (target) {
-                target.open = true;
-                target.classList.add("xref-target");
-                target.scrollIntoView({ block: "center" });
-              }
-            });
+            if (dialog.open) dialog.close();
+            results.querySelector(".current")?.classList.remove("current");
+            item.classList.add("current");
+            jump(r);
           },
           "xref-result",
-        ),
-      );
-    }
+        );
+        results.append(item);
+      }
+      offset += 150;
+      if (offset < matches.length) {
+        const load = button(
+          lang === "pl" ? "Pokaż kolejne" : "Show more",
+          () => {
+            load.remove();
+            more();
+          },
+        );
+        results.append(load);
+      }
+    };
+    more();
     if (!matches.length)
       results.append(
         el(
           "p",
           "muted",
           lang === "pl"
-            ? "Brak odwołań w dostępnych sieciach XML."
-            : "No references in available XML networks.",
-        ),
-      );
-    if (matches.length > 500)
-      results.append(
-        el(
-          "p",
-          "muted",
-          lang === "pl"
-            ? "Wyświetlono pierwsze 500 wyników."
-            : "Showing first 500 results.",
+            ? "Brak pasujących odwołań."
+            : "No matching references.",
         ),
       );
     if (index.skipped)
@@ -1635,7 +1974,9 @@ function crossReference(node: PlcNode, operand?: string) {
         ),
       );
   };
+  filter.input.onchange = show;
   search.input.oninput = show;
+  if (oldDock) pin();
   show();
   search.input.select();
   search.input.focus();
@@ -1874,7 +2215,7 @@ async function renderDocument(
     if (epoch !== contentEpoch) return;
     if (
       /\.xml$/i.test(doc.name) &&
-      /<SW\.(Blocks|Types|Tags|TechnologicalObjects)\./.test(text)
+      /<(?:[\w.-]+:)?SW\.(Blocks|Types|Tags|TechnologicalObjects)\./.test(text)
     ) {
       try {
         const view = tiaView(
@@ -1952,6 +2293,74 @@ window.addEventListener("beforeunload", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
+  if (current && !pending && !document.querySelector("dialog[open]")) {
+    if (e.altKey && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
+      e.preventDefault();
+      if (e.key === "ArrowLeft") travel(past, future);
+      else travel(future, past);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") {
+      e.preventDefault();
+      const input = field(
+        lang === "pl" ? "Numer sieci" : "Network number",
+        "number",
+        "1",
+      );
+      const form = el("form", "dialog-body");
+      const dialog = modal(
+        lang === "pl" ? "Przejdź do sieci" : "Go to network",
+        form,
+      );
+      const go = el(
+        "button",
+        "button primary",
+        lang === "pl" ? "Przejdź" : "Go",
+      );
+      form.append(input.wrap, go);
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        const n = Number(input.input.value);
+        if (!root.querySelector('.viewer [data-network="' + n + '"]')) {
+          input.input.setCustomValidity(
+            lang === "pl" ? "Brak sieci" : "Network not found",
+          );
+          input.input.reportValidity();
+          return;
+        }
+        dialog.close();
+        jump({
+          docId: activeDoc!,
+          nodeId: selected!,
+          block: "",
+          symbol: "",
+          usage: "",
+          network: n,
+        });
+      };
+      input.input.oninput = () => input.input.setCustomValidity("");
+      input.input.select();
+      return;
+    }
+    if (e.key === "F3" && dock) {
+      e.preventDefault();
+      const items = [...dock.querySelectorAll<HTMLElement>(".xref-result")];
+      const i = items.findIndex((v) => v.classList.contains("current"));
+      if (items.length) {
+        const item =
+          items[
+            i < 0
+              ? e.shiftKey
+                ? items.length - 1
+                : 0
+              : (i + items.length + (e.shiftKey ? -1 : 1)) % items.length
+          ];
+        item.scrollIntoView({ block: "nearest" });
+        item.click();
+      }
+      return;
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     document.getElementById("global-search")?.focus();

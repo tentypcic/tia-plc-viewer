@@ -1,3 +1,4 @@
+import type { Doc } from "./model";
 import {
   diagramRouter,
   type DiagramObstacle,
@@ -23,13 +24,18 @@ export function parseTia(text: string) {
     throw Error("Unsafe or excessive TIA XML");
   const xml = new DOMParser().parseFromString(text, "application/xml");
   if (all(xml, "parsererror").length) throw Error("Invalid TIA XML");
-  const root = Array.from(xml.documentElement.children).find((e) =>
-    /^(SW\.Blocks\.(OB|FC|FB|GlobalDB|InstanceDB|ArrayDB)|SW\.Types\.PlcStruct|SW\.Tags\.PlcTagTable|SW\.TechnologicalObjects\.TechnologicalInstanceDB)$/.test(
-      e.localName,
-    ),
+  const roots = [xml.documentElement, ...xml.documentElement.children].filter(
+    (e) =>
+      /^(SW\.Blocks\.(OB|FC|FB|GlobalDB|InstanceDB|ArrayDB)|SW\.Types\.PlcStruct|SW\.Tags\.PlcTagTable|SW\.TechnologicalObjects\.TechnologicalInstanceDB)$/.test(
+        e.localName,
+      ),
   );
+  if (roots.length > 1) throw Error("Multiple PLC objects in one XML");
+  const root = roots[0];
   if (!root) throw Error("Unsupported TIA export");
-  const attr = child(root, "AttributeList")!;
+  const attr = child(root, "AttributeList");
+  if (!attr || !value(attr, "Name").trim())
+    throw Error("Missing PLC object name");
   const kind = root.localName.split(".").pop()!;
   const type: BlockType =
     kind === "PlcStruct"
@@ -43,8 +49,8 @@ export function parseTia(text: string) {
     root,
     attr,
     type,
-    name: value(attr, "Name"),
-    number: value(attr, "Number"),
+    name: value(attr, "Name").trim(),
+    number: value(attr, "Number").trim(),
     safety: value(attr, "ProgrammingLanguage").startsWith("F_"),
     technology: root.localName.startsWith("SW.TechnologicalObjects."),
   };
@@ -55,9 +61,12 @@ export function parseSclHeader(text: string): {
 } {
   const declaration = text
     .replace(/^\uFEFF/, "")
-    .trimStart()
+    .replace(
+      /^(?:\s|\/\/[^\n]*|\(\*[\s\S]*?\*\)|\/\*[\s\S]*?\*\/|\{[^}]*\})+/,
+      "",
+    )
     .match(
-      /^(FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK)\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z_0-9]*))/i,
+      /^(FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE)\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z_0-9]*))/i,
     );
   if (!declaration) throw Error("Unsupported SCL source declaration");
   return {
@@ -67,13 +76,18 @@ export function parseSclHeader(text: string): {
         ? "FB"
         : declaration[1].toUpperCase() === "FUNCTION"
           ? "FC"
-          : "OB",
+          : declaration[1].toUpperCase() === "TYPE"
+            ? "UDT"
+            : declaration[1].toUpperCase() === "DATA_BLOCK"
+              ? "DB"
+              : "OB",
   };
 }
 export function importTia(
   files: Record<string, string>,
   name: string,
   directories: string[] = [],
+  warnings?: string[],
 ) {
   const p = newProject(name);
   const folders = new Map(p.nodes.map((n) => [n.name, n.id]));
@@ -94,9 +108,23 @@ export function importTia(
   };
   for (const directory of directories) ensureFolder(directory.split("/"));
   for (const [path, text] of Object.entries(files)) {
-    const parsed = /\.scl$/i.test(path)
-      ? { ...parseSclHeader(text), number: "", safety: false }
-      : parseTia(text);
+    let parsed;
+    try {
+      parsed = /\.scl$/i.test(path)
+        ? { ...parseSclHeader(text), number: "", safety: false }
+        : parseTia(text);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (!warnings || /Unsafe|Invalid/.test(reason))
+        throw Error(path + " · " + reason);
+      warnings.push(path + " · " + reason);
+      parsed = {
+        name: path.split("/").pop()!,
+        type: "OTHER" as const,
+        safety: false,
+        number: "",
+      };
+    }
     let parent = ensureFolder(path.split("/").slice(0, -1));
     if (!parent)
       parent = p.nodes.find(
@@ -115,6 +143,7 @@ export function importTia(
       parsed.type,
     );
     n.safety = parsed.safety;
+    if (parsed.type === "OTHER") n.description = warnings!.at(-1)!;
     p.nodes.push(n);
     p.documents.push({
       id: uuid(),
@@ -163,7 +192,8 @@ function symbol(e: Element): string {
     return (e.getAttribute("Scope") === "LocalConstant" ? "#" : "") + named;
   return (
     (e.getAttribute("Scope") === "LocalVariable" ? "#" : "") +
-    all(e, "Component")
+    Array.from((child(e, "Symbol") ?? e).children)
+      .filter((c) => c.localName === "Component")
       .map((c, index) => {
         const name = c.getAttribute("Name") || "";
         const member =
@@ -172,10 +202,17 @@ function symbol(e: Element): string {
             : name;
         return (
           member +
-          (c.getAttribute("AccessModifier") === "Array"
-            ? `[${all(c, "ConstantValue")
-                .map((v) => v.textContent)
-                .join(",")}]`
+          (c.getAttribute("AccessModifier") === "Array" || child(c, "Access")
+            ? `[${
+                Array.from(c.children)
+                  .filter((a) => a.localName === "Access")
+                  .map((a) => symbol(a) || "?")
+                  .join(",") ||
+                all(c, "ConstantValue")
+                  .map((v) => v.textContent)
+                  .join(",") ||
+                "?"
+              }]`
             : "") +
           sliceSuffix(c)
         );
@@ -188,27 +225,33 @@ const html = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "") => {
   e.textContent = text;
   return e;
 };
+const targets = new WeakMap<Project, Map<string, Doc | null>>();
 export function resolveTiaCall(project: Project, name: string, type: string) {
-  const nodeIds = new Set(
-    project.nodes
-      .filter((n) => n.kind === "block" && n.blockType === type)
-      .map((n) => n.id),
-  );
-  const matches = project.documents.filter((d) => {
-    if (!nodeIds.has(d.nodeId) || !/\.(xml|scl)$/i.test(d.name) || !d.text)
-      return false;
-    try {
-      const parsed = /\.scl$/i.test(d.name)
-        ? parseSclHeader(d.text)
-        : parseTia(d.text);
-      return parsed.name === name && parsed.type === type;
-    } catch {
-      return false;
+  let index = targets.get(project);
+  if (!index) {
+    index = new Map();
+    const nodes = new Map(project.nodes.map((n) => [n.id, n]));
+    for (const doc of project.documents) {
+      const node = nodes.get(doc.nodeId);
+      if (
+        node?.kind !== "block" ||
+        !doc.text ||
+        !/[.](xml|scl)$/i.test(doc.name)
+      )
+        continue;
+      try {
+        const p = /[.]scl$/i.test(doc.name)
+          ? parseSclHeader(doc.text)
+          : parseTia(doc.text);
+        if (p.type !== node.blockType) continue;
+        const key = p.type + ":" + p.name.toLowerCase();
+        if (!index.has(key)) index.set(key, doc);
+        else if (index.get(key)?.nodeId !== node.id) index.set(key, null);
+      } catch {}
     }
-  });
-  return new Set(matches.map((d) => d.nodeId)).size === 1
-    ? matches[0]
-    : undefined;
+    targets.set(project, index);
+  }
+  return index.get(type + ":" + name.toLowerCase()) ?? undefined;
 }
 const symbolCache = new WeakMap<Project, TiaSymbolIndex>();
 export type TiaSymbolIndex = {
@@ -333,6 +376,7 @@ export function tiaView(
       ),
     );
   const units = all(root, "SW.Blocks.CompileUnit");
+  let scale = () => {};
   if (units.length) {
     const tools = html("div");
     tools.className = "tia-network-tools";
@@ -354,7 +398,9 @@ export function tiaView(
     zoom.setAttribute("aria-label", ui("Diagram scale", "Skala schematu"));
     const fitOption = html("option", ui("Fit width", "Dopasuj szerokość"));
     fitOption.value = "fit";
-    zoom.append(fitOption);
+    const auto = html("option", "Auto");
+    auto.value = "auto";
+    zoom.append(auto, fitOption);
     for (const percent of [50, 75, 100, 125, 150]) {
       const option = html("option", percent + "%");
       option.value = String(percent);
@@ -365,9 +411,12 @@ export function tiaView(
       for (const svg of wrap.querySelectorAll<SVGSVGElement>(
         ".tia-network svg",
       )) {
-        const fit = zoom.value === "fit";
+        const fit = zoom.value === "fit" || zoom.value === "auto";
         svg.style.maxWidth = fit ? "100%" : "none";
-        svg.style.minWidth = "0";
+        svg.style.minWidth =
+          zoom.value === "auto"
+            ? Number(svg.getAttribute("width")) * 0.8 + "px"
+            : "0";
         svg.style.width =
           Number(svg.getAttribute("width")) *
             (fit ? 1 : Number(zoom.value) / 100) +
@@ -375,6 +424,8 @@ export function tiaView(
         svg.style.height = "auto";
       }
     };
+    zoom.value = "auto";
+    scale = applyScale;
     zoom.onchange = applyScale;
     const fitButton = html("button", ui("Fit width", "Dopasuj szerokość"));
     fitButton.className = "button small";
@@ -400,71 +451,191 @@ export function tiaView(
       ),
     );
     const net = all(unit, "FlgNet")[0];
-    if (net) {
-      const special = all(net, "Part").filter(
-        (p) =>
-          ![
-            "Contact",
-            "PContact",
-            "NContact",
-            "Coil",
-            "SCoil",
-            "RCoil",
-            "Sr",
-            "TON",
-            "Add",
-          ].includes(p.getAttribute("Name") || ""),
-      );
-      const branched = all(net, "Wire").some(
-        (w) => all(w, "NameCon").length > 2,
-      );
-      if (special.length || branched) {
-        const badge = html("span", " · ≈");
-        badge.className = "tia-approximation";
-        badge.title = ui(
-          "Approximate layout: verify branching and generic instructions against TIA.",
-          "Układ przybliżony: porównaj rozgałęzienia i instrukcje ogólne z TIA.",
-        );
-        badge.setAttribute("aria-label", badge.title);
-        badge.tabIndex = 0;
-        details.querySelector("summary")!.append(badge);
+    // Inspect the exported topology independently of computed SVG coordinates.
+    const sourceButton = html(
+      "button",
+      ui("Connections / XML", "Połączenia / XML"),
+    );
+    sourceButton.className = "button small network-source";
+    sourceButton.type = "button";
+    sourceButton.setAttribute("aria-expanded", "false");
+    sourceButton.onclick = () => {
+      const existing = details.querySelector(".network-source-body");
+      if (existing) {
+        existing.remove();
+        sourceButton.setAttribute("aria-expanded", "false");
+        return;
       }
-      details.append(
-        drawNetwork(net, callLink, symbols, safety, constants, referenceLink),
-      );
-    } else if (all(unit, "StructuredText")[0]) {
-      const pre = html("pre");
-      pre.className = "code-view tia-scl";
-      const code = html("code");
-      for (const token of tokenize(
-        structuredText(all(unit, "StructuredText")[0]),
-      ))
-        code.append(htmlToken(token.kind, token.text));
-      pre.append(code);
-      details.append(pre);
-    } else {
-      const source = all(unit, "NetworkSource")[0];
-      if (source?.children.length)
-        details.append(
+      const panel = html("div");
+      panel.className = "network-source-body";
+      if (net) {
+        const nodes = new Map(
+          Array.from(all(net, "Parts")[0]?.children || []).map((e) => [
+            e.getAttribute("UId"),
+            e,
+          ]),
+        );
+        const table = html("table");
+        const head = table.createTHead().insertRow();
+        head.append(
+          html("th", "Wire"),
           html(
-            "p",
-            ui(
-              "This network language is not rendered. Download the XML to see the source.",
-              "Ten język sieci nie jest wyświetlany graficznie. Pobierz plik XML, aby zobaczyć źródło.",
-            ),
+            "th",
+            ui("Endpoints in XML order", "Końce połączenia w kolejności XML"),
           ),
         );
-      else {
-        details.append(html("p", ui("Empty network", "Pusta sieć")));
-        const empty = new DOMParser().parseFromString(
-          "<FlgNet><Parts/><Wires/></FlgNet>",
-          "application/xml",
-        );
-        details.append(drawNetwork(empty.documentElement));
+        const body = table.createTBody();
+        for (const [i, w] of all(net, "Wire").entries()) {
+          const row = body.insertRow();
+          row.insertCell().textContent = w.getAttribute("UId") || "#" + (i + 1);
+          row.insertCell().textContent = Array.from(w.children)
+            .map((c) => {
+              const uid = c.getAttribute("UId");
+              const n = nodes.get(uid);
+              if (c.localName === "Powerrail") return "Powerrail";
+              if (c.localName === "OpenCon") return ui("Open", "Otwarte");
+              if (!n) return c.localName + " [" + (uid || "?") + "] ?";
+              if (c.localName === "IdentCon")
+                return (symbol(n) || "?") + " [" + uid + "]";
+              const name =
+                all(n, "CallInfo")[0]?.getAttribute("Name") ||
+                n.getAttribute("Name") ||
+                n.localName;
+              return name + " [" + uid + "]." + (c.getAttribute("Name") || "?");
+            })
+            .join("  ·  ");
+        }
+        panel.append(table);
       }
+      const raw = html("details");
+      raw.append(html("summary", ui("Network XML", "XML sieci")));
+      raw.ontoggle = () => {
+        if (raw.open && !raw.querySelector("pre"))
+          raw.append(html("pre", new XMLSerializer().serializeToString(unit)));
+      };
+      panel.append(raw);
+      sourceButton.after(panel);
+      sourceButton.setAttribute("aria-expanded", "true");
+    };
+    details.append(sourceButton);
+    const warning = (message: string) => {
+      const note = html("details");
+      note.className = "tia-warning";
+      note.append(html("summary", message + " · XML"));
+      note.ontoggle = () => {
+        if (note.open && !note.querySelector("pre"))
+          note.append(html("pre", new XMLSerializer().serializeToString(unit)));
+      };
+      details.append(note);
+    };
+    try {
+      if (net) {
+        const special = all(net, "Part").filter(
+          (p) =>
+            ![
+              "Contact",
+              "PContact",
+              "NContact",
+              "Coil",
+              "SCoil",
+              "RCoil",
+              "Sr",
+              "TON",
+              "Add",
+            ].includes(p.getAttribute("Name") || ""),
+        );
+        const branched = all(net, "Wire").some(
+          (w) => all(w, "NameCon").length > 2,
+        );
+        if (
+          special.length ||
+          branched ||
+          /FBD/i.test(all(unit, "ProgrammingLanguage")[0]?.textContent || "")
+        ) {
+          const badge = html("span", " · ≈");
+          badge.className = "tia-approximation";
+          badge.title = ui(
+            "Approximate layout: verify branching and generic instructions against TIA.",
+            "Układ przybliżony: porównaj rozgałęzienia i instrukcje ogólne z TIA.",
+          );
+          badge.setAttribute("aria-label", badge.title);
+          badge.tabIndex = 0;
+          details.querySelector("summary")!.append(badge);
+        }
+        const drawing = drawNetwork(
+          net,
+          callLink,
+          symbols,
+          safety,
+          constants,
+          referenceLink,
+        );
+        const unresolved = drawing.querySelectorAll(
+          "[data-route-unresolved]",
+        ).length;
+        const ids = new Set(
+          Array.from(all(net, "Parts")[0]?.children ?? []).map((e) =>
+            e.getAttribute("UId"),
+          ),
+        );
+        const missing = [
+          ...all(net, "NameCon"),
+          ...all(net, "IdentCon"),
+        ].filter((e) => !ids.has(e.getAttribute("UId"))).length;
+        if (unresolved || missing)
+          warning(
+            ui(
+              "Incomplete diagram. Unrouted / missing",
+              "Schemat niepełny. Bez trasy / brak elementu",
+            ) +
+              " " +
+              unresolved +
+              " / " +
+              missing,
+          );
+        details.append(drawing);
+      } else if (all(unit, "StructuredText")[0]) {
+        const pre = html("pre");
+        pre.className = "code-view tia-scl";
+        const code = html("code");
+        for (const token of tokenize(
+          structuredText(all(unit, "StructuredText")[0]),
+        ))
+          code.append(htmlToken(token.kind, token.text));
+        pre.append(code);
+        details.append(pre);
+      } else {
+        const source = all(unit, "NetworkSource")[0];
+        if (source?.children.length || source?.textContent?.trim()) {
+          warning(ui("Unsupported language", "Nieobsługiwany język"));
+          details.append(
+            html(
+              "p",
+              ui(
+                "This network language is not rendered. Download the XML to see the source.",
+                "Ten język sieci nie jest wyświetlany graficznie. Pobierz plik XML, aby zobaczyć źródło.",
+              ),
+            ),
+          );
+        } else {
+          details.append(html("p", ui("Empty network", "Pusta sieć")));
+          const empty = new DOMParser().parseFromString(
+            "<FlgNet><Parts/><Wires/></FlgNet>",
+            "application/xml",
+          );
+          details.append(drawNetwork(empty.documentElement));
+        }
+      }
+    } catch (error) {
+      warning(
+        ui("Network preview failed", "Nie udało się wyświetlić sieci") +
+          " · " +
+          String(error),
+      );
     }
     wrap.append(details);
   });
+  scale();
   return wrap;
 }
 function drawNetwork(
@@ -478,11 +649,15 @@ function drawNetwork(
   const parts = Array.from(all(net, "Parts")[0]?.children || []).filter((e) =>
     ["Part", "Call"].includes(e.localName),
   );
-  const id = (e: Element) => e.getAttribute("UId")!;
+  const wireIds = new Map(all(net, "Wire").map((w, i) => [w, "wire-" + i]));
+  const id = (e: Element) => e.getAttribute("UId") || wireIds.get(e) || "";
   const kind = (e: Element) => e.getAttribute("Name") || "";
   const accessElements = all(net, "Access").filter((e) =>
     e.hasAttribute("UId"),
   );
+  const partIds = parts.map(id);
+  if (partIds.includes("") || new Set(partIds).size !== partIds.length)
+    throw Error("Invalid or duplicate Part UId");
   const accesses = new Map(accessElements.map((e) => [id(e), symbol(e)]));
   const variables = new Set(
     accessElements
@@ -563,12 +738,20 @@ function drawNetwork(
     Coil: ["in"],
     Sr: ["s", "r1", "q"],
     TON: ["IN", "PT", "Q", "ET"],
+    TOF: ["IN", "PT", "Q", "ET"],
+    TP: ["IN", "PT", "Q", "ET"],
+    TONR: ["IN", "R", "PT", "Q", "ET"],
+    CTU: ["CU", "R", "PV", "Q", "CV"],
+    CTD: ["CD", "LD", "PV", "Q", "CV"],
+    CTUD: ["CU", "CD", "R", "LD", "PV", "QU", "QD", "CV"],
     Add: ["en", "in1", "in2", "eno", "out"],
     Move: ["en", "in", "eno", "out1"],
     O: [],
     DeviceStates: ["en", "LADDR", "MODE", "STATE", "eno", "Ret_Val"],
   };
-  const metadata = (name: string) =>
+  const byId = new Map(parts.map((p) => [id(p), p]));
+  const metadata = (name: string, uid: string) =>
+    byId.get(uid)?.localName !== "Call" &&
     ["operand", "bit"].includes(name.toLowerCase());
   const comparisonOperand = (uid: string, name: string) =>
     /^in[12]$/i.test(name) &&
@@ -591,38 +774,62 @@ function drawNetwork(
     },
   };
   const output = (uid: string, name: string) => {
-    const part = parts.find((p) => id(p) === uid);
+    const part = byId.get(uid);
     const param =
       part &&
-      all(part, "Parameter").find((p) => p.getAttribute("Name") === name);
+      all(part, "Parameter").find(
+        (p) => p.getAttribute("Name")?.toLowerCase() === name.toLowerCase(),
+      );
     return param
-      ? param.getAttribute("Section") === "Output"
-      : /^(out\d*|q|eno|et|ret_val)$/i.test(name) ||
+      ? /^(Output|Return)$/i.test(param.getAttribute("Section") || "")
+      : /^(out\d*|q[ud]?|cv|eno|et|ret_val)$/i.test(name) ||
           (!!part &&
             Object.hasOwn(systemPins, kind(part)) &&
             /^(done|busy|error|status)$/i.test(name));
   };
   const pins = new Map(
     parts.map((p) => {
-      const names = new Set(defaults[kind(p)] || []);
+      const names = new Set(
+        Object.hasOwn(defaults, kind(p)) ? defaults[kind(p)] : [],
+      );
       if (all(p, "CallInfo").length) {
         names.add("en");
         names.add("eno");
         for (const param of all(p, "Parameter"))
           names.add(param.getAttribute("Name")!);
       }
-      for (const w of wires)
-        for (const c of all(w, "NameCon").filter((c) => id(c) === id(p)))
-          names.add(c.getAttribute("Name")!);
+      const wired = new Set(
+        wires.flatMap((w) =>
+          all(w, "NameCon")
+            .filter((c) => id(c) === id(p))
+            .map((c) => c.getAttribute("Name")!),
+        ),
+      );
+      for (const pin of wired) {
+        for (const candidate of names)
+          if (
+            !wired.has(candidate) &&
+            candidate.toLowerCase() === pin.toLowerCase()
+          )
+            names.delete(candidate);
+        names.add(pin);
+      }
       return [
         id(p),
         [...names]
-          .filter((n) => !metadata(n) && !comparisonOperand(id(p), n))
+          .filter((n) => !metadata(n, id(p)) && !comparisonOperand(id(p), n))
           .map((name) => ({ name, out: output(id(p), name) })),
       ];
     }),
   );
+  const pinSources = new Map<
+    string,
+    { label: string; branch: boolean; lines: number; pulse: boolean }
+  >();
   const sourceForPin = (uid: string, pin: string) => {
+    const key = uid + ":" + pin;
+    const cached = pinSources.get(key);
+    if (cached) return cached;
     const links = wires.filter((w) =>
       all(w, "NameCon").some(
         (c) => id(c) === uid && c.getAttribute("Name") === pin,
@@ -647,16 +854,18 @@ function drawNetwork(
         .flatMap((w) => all(w, "IdentCon"))
         .map((a) => accesses.get(id(a)) || ""),
     );
-    return {
+    const result = {
       label,
       branch: sources.length > 0,
       lines: Math.max(1, ...branchLabels.map((s) => lineCount(s))),
       pulse: sources.some((c) =>
         ["PContact", "NContact"].includes(
-          kind(parts.find((p) => id(p) === id(c))!),
+          byId.get(id(c))?.getAttribute("Name") || "",
         ),
       ),
     };
+    pinSources.set(key, result);
+    return result;
   };
   const pinOffsets = new Map<string, Map<string, number>>();
   for (const part of parts) {
@@ -725,7 +934,7 @@ function drawNetwork(
             all(w, "NameCon").some(
               (c) =>
                 id(c) === id(part) &&
-                (metadata(c.getAttribute("Name") || "") ||
+                (metadata(c.getAttribute("Name") || "", id(c)) ||
                   comparisonOperand(id(part), c.getAttribute("Name") || "")),
             ),
           )) {
@@ -802,17 +1011,26 @@ function drawNetwork(
     const list = pins.get(uid)!;
     const left = Math.max(
       0,
-      ...list.filter((p) => !p.out).map((p) => Math.min(38, p.name.length + 2)),
+      ...list
+        .filter((p) => !p.out)
+        .map((p) =>
+          Math.max(Math.min(38, p.name.length + 2), labelWidth(p.name) / 7.3),
+        ),
     );
     const right = Math.max(
       0,
-      ...list.filter((p) => p.out).map((p) => Math.min(38, p.name.length + 2)),
+      ...list
+        .filter((p) => p.out)
+        .map((p) =>
+          Math.max(Math.min(38, p.name.length + 2), labelWidth(p.name) / 7.3),
+        ),
     );
     const title = all(p, "CallInfo")[0]?.getAttribute("Name") || kind(p);
     return Math.max(
       158,
       (left + right) * 7.3 + 24,
       Math.min(38, title.length) * 8 + 20,
+      labelWidth(title) * 1.18 + 30,
     );
   };
   const pitch = Math.max(
@@ -839,7 +1057,7 @@ function drawNetwork(
   const incoming = (uid: string) =>
     wires.flatMap((w) => {
       const con = all(w, "NameCon").filter(
-        (c) => !metadata(c.getAttribute("Name") || ""),
+        (c) => !metadata(c.getAttribute("Name") || "", id(c)),
       );
       return con.some(
         (c) => id(c) === uid && !output(uid, c.getAttribute("Name")!),
@@ -852,7 +1070,7 @@ function drawNetwork(
   const outgoing = (uid: string) =>
     wires.flatMap((w) => {
       const con = all(w, "NameCon").filter(
-        (c) => !metadata(c.getAttribute("Name") || ""),
+        (c) => !metadata(c.getAttribute("Name") || "", id(c)),
       );
       return con.some(
         (c) => id(c) === uid && output(uid, c.getAttribute("Name")!),
@@ -895,7 +1113,7 @@ function drawNetwork(
   }
   const columns = Math.max(0, ...levels.values()) + 1;
   const pinType = (uid: string, pin: string) => {
-    const part = parts.find((p) => id(p) === uid);
+    const part = byId.get(uid);
     return (
       part &&
       all(part, "Parameter")
@@ -905,7 +1123,7 @@ function drawNetwork(
     );
   };
   const openPinValue = (uid: string, pin: string) => {
-    const part = parts.find((p) => id(p) === uid);
+    const part = byId.get(uid);
     const call = part && all(part, "CallInfo")[0];
     if (!call) {
       const values =
@@ -954,7 +1172,7 @@ function drawNetwork(
         operandWidth(label.value),
         labelWidth(symbols?.operand(label.value) || "") + 8,
       );
-      if (metadata(label.pin) || comparisonOperand(uid, label.pin)) {
+      if (metadata(label.pin, uid) || comparisonOperand(uid, label.pin)) {
         const center = simpleKinds.includes(k) ? symbolCenter : width / 2;
         left = Math.max(left, w / 2 - center);
         right = Math.max(right, center + w / 2);
@@ -1116,7 +1334,7 @@ function drawNetwork(
           all(w, "NameCon").some(
             (c) =>
               id(c) === uid &&
-              (metadata(c.getAttribute("Name") || "") ||
+              (metadata(c.getAttribute("Name") || "", id(c)) ||
                 comparisonOperand(uid, c.getAttribute("Name") || "")),
           ),
         )
@@ -1244,12 +1462,7 @@ function drawNetwork(
     cls = "",
     below = false,
   ) => {
-    const label =
-      cls === "tia-operand"
-        ? value
-        : value.length > 38
-          ? value.slice(0, 17) + "…" + value.slice(-20)
-          : value;
+    const label = value;
     const e = add(
       "text",
       { x, y, "text-anchor": anchor, "font-size": 11, class: cls },
@@ -1355,7 +1568,7 @@ function drawNetwork(
         if (!pos) continue;
         const operand = accesses.get(id(access)) || "?";
         const comparison = comparisonOperand(id(c), name);
-        if (metadata(name) || comparison) {
+        if (metadata(name, id(c)) || comparison) {
           const uid = id(c);
           const simple = simpleKinds.includes(
             kind(parts.find((p) => id(p) === uid)!),
@@ -1713,316 +1926,358 @@ function drawNetwork(
   measureNetwork.append(svg);
   measure.append(measureNetwork);
   document.body.append(measure);
-  const shapes = [
-    ...svg.querySelectorAll<SVGGraphicsElement>("text, rect"),
-  ].filter(
-    (e) =>
-      e.tagName === "text" ||
-      e.getAttribute("fill")?.startsWith("var(--tia-box") ||
-      e.classList.contains("tia-symbol-hit") ||
-      e.classList.contains("tia-pin-hit"),
-  );
-  const bounds = new Map(shapes.map((e) => [e, e.getBBox()]));
-  const shifts = new Map(parts.map((p) => [id(p), 0]));
-  const rect = (e: SVGGraphicsElement): DiagramObstacle => {
-    const b = bounds.get(e)!;
-    return {
-      x: b.x,
-      y: b.y + (shifts.get(e.getAttribute("data-owner") || "") || 0),
-      width: b.width,
-      height: b.height,
-    };
-  };
-  const intersects = (a: DiagramObstacle, b: DiagramObstacle) =>
-    a.x + 1 < b.x + b.width &&
-    b.x + 1 < a.x + a.width &&
-    a.y + 1 < b.y + b.height &&
-    b.y + 1 < a.y + a.height;
-  // A final measured packing pass catches cross-column operands and generic
-  // instruction labels that cannot be estimated from pin counts alone.
-  for (let pass = 0; pass < parts.length * 3; pass++) {
-    let moved = false;
-    for (let i = 0; i < shapes.length; i++)
-      for (let j = i + 1; j < shapes.length; j++) {
-        const a = shapes[i],
-          b = shapes[j],
-          au = a.getAttribute("data-owner")!,
-          bu = b.getAttribute("data-owner")!;
-        if (!au || !bu || au === bu) continue;
-        const ar = rect(a),
-          br = rect(b);
-        if (!intersects(ar, br)) continue;
-        const later =
-          positions.get(au)!.y + shifts.get(au)! >
-          positions.get(bu)!.y + shifts.get(bu)!
-            ? au
-            : bu;
-        const gap =
-          later === bu
-            ? ar.y + ar.height + 12 - br.y
-            : br.y + br.height + 12 - ar.y;
-        shifts.set(later, shifts.get(later)! + gap);
-        moved = true;
-      }
-    if (!moved) break;
-  }
-  for (const p of parts) {
-    const uid = id(p),
-      dy = shifts.get(uid)!;
-    if (dy)
-      for (const e of svg.querySelectorAll(`[data-owner="${uid}"]`))
-        e.setAttribute("transform", `translate(0 ${dy})`);
-    positions.get(uid)!.y += dy;
-    svg
-      .querySelector(`[data-part="${uid}"]`)
-      ?.setAttribute("data-layout-y", String(positions.get(uid)!.y));
-  }
-  const obstacles: DiagramObstacle[] = shapes
-    .filter((e) => !e.classList.contains("tia-pin-hit"))
-    .map((e) => {
-      const b = rect(e),
-        pad = e.tagName === "text" ? 3 : 0;
+  try {
+    const shapes = [
+      ...svg.querySelectorAll<SVGGraphicsElement>("text, rect"),
+    ].filter(
+      (e) =>
+        e.tagName === "text" ||
+        e.getAttribute("fill")?.startsWith("var(--tia-box") ||
+        e.classList.contains("tia-symbol-hit") ||
+        e.classList.contains("tia-pin-hit"),
+    );
+    const bounds = new Map(shapes.map((e) => [e, e.getBBox()]));
+    const shifts = new Map(parts.map((p) => [id(p), 0]));
+    const rect = (e: SVGGraphicsElement): DiagramObstacle => {
+      const b = bounds.get(e)!;
       return {
-        x: b.x - pad,
-        y: b.y - pad,
-        width: b.width + 2 * pad,
-        height: b.height + 2 * pad,
+        x: b.x,
+        y: b.y + (shifts.get(e.getAttribute("data-owner") || "") || 0),
+        width: b.width,
+        height: b.height,
       };
-    });
-  // Keep vertical branch buses clear of the short lines to data operands.
-  for (const { uid, ...stub } of operandStubs)
-    obstacles.push({ ...stub, y: stub.y + shifts.get(uid)! });
-  for (const { uid, start, endX } of tails) {
-    const { x } = start;
-    const y = start.y + shifts.get(uid)!;
-    // A rung end is decorative. Stop before a nearby label or block
-    // instead of routing the cap through a neighbour.
-    const end = Math.min(
-      endX,
-      ...obstacles
-        .filter(
-          (r) =>
-            r.x + r.width > x + 0.1 && r.y < y + 4 && r.y + r.height > y - 4,
-        )
-        .map((r) => r.x - 8),
-    );
-    if (end <= x + 6) continue;
-    owner = uid;
-    line(x, y, end, y);
-    line(end, y - 3, end, y + 3, true);
-  }
-  owner = "";
-  const junctionX = (preferred: number, top: number, bottom: number) => {
-    const candidates = [
-      preferred,
-      ...obstacles.flatMap((r) => [r.x - 12, r.x + r.width + 12]),
-    ]
-      .filter((x) => x > 40)
-      .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
-    return (
-      candidates.find(
-        (x) =>
-          !obstacles.some(
+    };
+    const intersects = (a: DiagramObstacle, b: DiagramObstacle) =>
+      a.x + 1 < b.x + b.width &&
+      b.x + 1 < a.x + a.width &&
+      a.y + 1 < b.y + b.height &&
+      b.y + 1 < a.y + a.height;
+    // A final measured packing pass catches cross-column operands and generic
+    // instruction labels that cannot be estimated from pin counts alone.
+    for (let pass = 0; pass < parts.length * 3; pass++) {
+      let moved = false;
+      for (let i = 0; i < shapes.length; i++)
+        for (let j = i + 1; j < shapes.length; j++) {
+          const a = shapes[i],
+            b = shapes[j],
+            au = a.getAttribute("data-owner")!,
+            bu = b.getAttribute("data-owner")!;
+          if (!au || !bu || au === bu) continue;
+          const ar = rect(a),
+            br = rect(b);
+          if (!intersects(ar, br)) continue;
+          const later =
+            positions.get(au)!.y + shifts.get(au)! >
+            positions.get(bu)!.y + shifts.get(bu)!
+              ? au
+              : bu;
+          const gap =
+            later === bu
+              ? ar.y + ar.height + 12 - br.y
+              : br.y + br.height + 12 - ar.y;
+          shifts.set(later, shifts.get(later)! + gap);
+          moved = true;
+        }
+      if (!moved) break;
+    }
+    for (const p of parts) {
+      const uid = id(p),
+        dy = shifts.get(uid)!;
+      if (dy)
+        for (const e of svg.querySelectorAll(`[data-owner="${uid}"]`))
+          e.setAttribute("transform", `translate(0 ${dy})`);
+      positions.get(uid)!.y += dy;
+      svg
+        .querySelector(`[data-part="${uid}"]`)
+        ?.setAttribute("data-layout-y", String(positions.get(uid)!.y));
+    }
+    const obstacles: DiagramObstacle[] = shapes
+      .filter((e) => !e.classList.contains("tia-pin-hit"))
+      .map((e) => {
+        const b = rect(e),
+          pad = e.tagName === "text" ? 3 : 0;
+        return {
+          x: b.x - pad,
+          y: b.y - pad,
+          width: b.width + 2 * pad,
+          height: b.height + 2 * pad,
+        };
+      });
+    // Keep vertical branch buses clear of the short lines to data operands.
+    for (const { uid, ...stub } of operandStubs)
+      obstacles.push({ ...stub, y: stub.y + shifts.get(uid)! });
+    for (const { uid, start, endX } of tails) {
+      const { x } = start;
+      const y = start.y + shifts.get(uid)!;
+      // A rung end is decorative. Stop before a nearby label or block
+      // instead of routing the cap through a neighbour.
+      const end = Math.min(
+        endX,
+        ...obstacles
+          .filter(
             (r) =>
-              x > r.x &&
-              x < r.x + r.width &&
-              bottom >= r.y &&
-              top <= r.y + r.height,
-          ),
-      ) ?? preferred
-    );
-  };
-  for (const p of parts.filter((p) => kind(p) === "O")) {
-    const pos = positions.get(id(p))!,
-      ps = pins.get(id(p))!.map((pin) => point(id(p), pin.name)!);
-    pos.x =
-      junctionX(
-        pos.x + 13,
-        Math.min(...ps.map((p) => p.y)),
-        Math.max(...ps.map((p) => p.y)),
-      ) - 13;
-    svg
-      .querySelector(`[data-part="${id(p)}"]`)
-      ?.setAttribute("data-layout-x", String(pos.x));
-  }
-  owner = "";
-  for (const w of wires) {
-    wireId = id(w);
-    const con = all(w, "NameCon");
-    const points = con
-      .map((c) => point(id(c), c.getAttribute("Name")!))
-      .filter((p) => p !== null);
-    if (all(w, "Powerrail").length)
-      for (const p of points) line(railX, p.y, p.x, p.y);
-    else if (points.length > 2) {
-      const src = points.find((p) => p.out) || points[0];
-      const others = points.filter((p) => p !== src);
-      const bus = junctionX(
-        Math.min(...others.map((p) => p.x)) - 35,
-        Math.min(src.y, ...others.map((p) => p.y)),
-        Math.max(src.y, ...others.map((p) => p.y)),
+              r.x + r.width > x + 0.1 && r.y < y + 4 && r.y + r.height > y - 4,
+          )
+          .map((r) => r.x - 8),
       );
-      line(src.x, src.y, bus, src.y);
-      line(
-        bus,
-        Math.min(src.y, ...others.map((p) => p.y)),
-        bus,
-        Math.max(src.y, ...others.map((p) => p.y)),
-      );
-      for (const p of others) {
-        line(bus, p.y, p.x, p.y);
-        add("circle", { cx: bus, cy: p.y, r: 2.3, fill: "currentColor" });
-      }
-    } else if (points.length > 1)
-      line(points[0].x, points[0].y, points[1].x, points[1].y);
-  }
-  for (const p of parts.filter((p) => kind(p) === "O")) {
-    const pos = positions.get(id(p))!;
+      if (end <= x + 6) continue;
+      owner = uid;
+      line(x, y, end, y);
+      line(end, y - 3, end, y + 3, true);
+    }
     owner = "";
-    wireId = "junction-" + id(p);
-    {
-      const ps = pins
-        .get(id(p))!
-        .map((pin) => point(id(p), pin.name))
-        .filter((pt) => pt !== null);
-      const bus = pos.x + 13;
-      for (const pt of ps) line(pt.x, pt.y, bus, pt.y);
-      if (ps.length) {
+    const junctionX = (preferred: number, top: number, bottom: number) => {
+      const candidates = [
+        preferred,
+        ...obstacles.flatMap((r) => [r.x - 12, r.x + r.width + 12]),
+      ]
+        .filter((x) => x > 40)
+        .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
+      return (
+        candidates.find(
+          (x) =>
+            !obstacles.some(
+              (r) =>
+                x > r.x &&
+                x < r.x + r.width &&
+                bottom >= r.y &&
+                top <= r.y + r.height,
+            ),
+        ) ?? preferred
+      );
+    };
+    for (const p of parts.filter((p) => kind(p) === "O")) {
+      const pos = positions.get(id(p))!,
+        ps = pins.get(id(p))!.map((pin) => point(id(p), pin.name)!);
+      pos.x =
+        junctionX(
+          pos.x + 13,
+          Math.min(...ps.map((p) => p.y)),
+          Math.max(...ps.map((p) => p.y)),
+        ) - 13;
+      svg
+        .querySelector(`[data-part="${id(p)}"]`)
+        ?.setAttribute("data-layout-x", String(pos.x));
+    }
+    owner = "";
+    for (const w of wires) {
+      wireId = id(w);
+      const con = all(w, "NameCon");
+      const points = con
+        .map((c) => point(id(c), c.getAttribute("Name")!))
+        .filter((p) => p !== null);
+      if (all(w, "Powerrail").length)
+        for (const p of points) line(railX, p.y, p.x, p.y);
+      else if (points.length > 2) {
+        const src = points.find((p) => p.out) || points[0];
+        const others = points.filter((p) => p !== src);
+        const bus = junctionX(
+          Math.min(...others.map((p) => p.x)) - 35,
+          Math.min(src.y, ...others.map((p) => p.y)),
+          Math.max(src.y, ...others.map((p) => p.y)),
+        );
+        line(src.x, src.y, bus, src.y);
         line(
           bus,
-          Math.min(...ps.map((pt) => pt.y)),
+          Math.min(src.y, ...others.map((p) => p.y)),
           bus,
-          Math.max(...ps.map((pt) => pt.y)),
+          Math.max(src.y, ...others.map((p) => p.y)),
         );
-        for (const pt of ps)
-          add("circle", { cx: bus, cy: pt.y, r: 2.3, fill: "currentColor" });
+        for (const p of others) {
+          line(bus, p.y, p.x, p.y);
+          add("circle", { cx: bus, cy: p.y, r: 2.3, fill: "currentColor" });
+        }
+      } else if (points.length > 1)
+        line(points[0].x, points[0].y, points[1].x, points[1].y);
+    }
+    for (const p of parts.filter((p) => kind(p) === "O")) {
+      const pos = positions.get(id(p))!;
+      owner = "";
+      wireId = "junction-" + id(p);
+      {
+        const ps = pins
+          .get(id(p))!
+          .map((pin) => point(id(p), pin.name))
+          .filter((pt) => pt !== null);
+        const bus = pos.x + 13;
+        for (const pt of ps) line(pt.x, pt.y, bus, pt.y);
+        if (ps.length) {
+          line(
+            bus,
+            Math.min(...ps.map((pt) => pt.y)),
+            bus,
+            Math.max(...ps.map((pt) => pt.y)),
+          );
+          for (const pt of ps)
+            add("circle", { cx: bus, cy: pt.y, r: 2.3, fill: "currentColor" });
+        }
       }
     }
-  }
-  const netGroups = new Map<string, string>();
-  const netGroup = (key: string): string => {
-    let next = netGroups.get(key);
-    while (next && next !== key) {
-      key = next;
-      next = netGroups.get(key);
+    const netGroups = new Map<string, string>();
+    const netGroup = (key: string): string => {
+      let next = netGroups.get(key);
+      while (next && next !== key) {
+        key = next;
+        next = netGroups.get(key);
+      }
+      return key;
+    };
+    for (const part of parts.filter((p) => kind(p) === "O")) {
+      const group = "junction-" + id(part);
+      for (const w of wires.filter((w) =>
+        all(w, "NameCon").some((c) => id(c) === id(part)),
+      ))
+        netGroups.set(netGroup(id(w)), group);
     }
-    return key;
-  };
-  for (const part of parts.filter((p) => kind(p) === "O")) {
-    const group = "junction-" + id(part);
-    for (const w of wires.filter((w) =>
-      all(w, "NameCon").some((c) => id(c) === id(part)),
-    ))
-      netGroups.set(netGroup(id(w)), group);
-  }
-  for (const w of wires.filter((w) => all(w, "Powerrail").length))
-    netGroups.set(netGroup(id(w)), "powerrail");
-  const route = diagramRouter(
-    obstacles,
-    wirePaths.flatMap((p) => [p.start, p.end]),
-  );
-  let bottom = Math.max(70, ...obstacles.map((r) => r.y + r.height)) + 24;
-  let right = Math.max(width, ...obstacles.map((r) => r.x + r.width + 24));
-  const routed: {
-    path: (typeof wirePaths)[number];
-    points: DiagramPoint[];
-    group: string;
-  }[] = [];
-  for (const path of wirePaths) {
-    const group = netGroup(path.wire || "continuation-" + path.owner);
-    const occupied: DiagramSegment[] = routed
-      .filter((p) => p.group !== group)
-      .flatMap((p) =>
-        p.points.slice(1).map((end, i) => ({ start: p.points[i], end })),
-      );
-    const points = route(path.start, path.end, occupied);
-    if (!points.length) {
-      path.e.setAttribute("data-route-unresolved", "true");
-      continue;
-    }
-    path.e.setAttribute("data-wire", group);
-    routed.push({ path, points, group });
-    path.e.setAttribute("data-route", JSON.stringify(points));
-    path.e.setAttribute(
-      "d",
-      points.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" "),
-    );
-    bottom = Math.max(bottom, ...points.map((p) => p.y + 24));
-    right = Math.max(right, ...points.map((p) => p.x + 24));
-  }
-  // Unconnected nets may cross in a non-planar ladder graph. Draw a jumper
-  // instead of making the crossing look like an electrical junction.
-  for (const entry of routed) {
-    const bridges: DiagramPoint[] = [];
-    let d = `M${entry.points[0].x} ${entry.points[0].y}`;
-    for (let i = 1; i < entry.points.length; i++) {
-      const a = entry.points[i - 1],
-        b = entry.points[i];
-      const crosses: number[] = [];
-      if (a.y === b.y)
-        for (const other of routed.filter((p) => p.group !== entry.group))
-          for (let j = 1; j < other.points.length; j++) {
-            const c = other.points[j - 1],
-              e = other.points[j];
-            if (
-              c.x === e.x &&
-              c.x > Math.min(a.x, b.x) + 4 &&
-              c.x < Math.max(a.x, b.x) - 4 &&
-              a.y > Math.min(c.y, e.y) + 4 &&
-              a.y < Math.max(c.y, e.y) - 4
+    for (const w of wires.filter((w) => all(w, "Powerrail").length))
+      netGroups.set(netGroup(id(w)), "powerrail");
+    // Split each branch trunk at its taps so rerouting cannot disconnect a dot.
+    for (const path of [...wirePaths]) {
+      const { start, end, wire } = path;
+      if (!wire || start.x !== end.x || start.y === end.y) continue;
+      const taps = [
+        ...new Set(
+          wirePaths
+            .filter((p) => p.wire === wire)
+            .flatMap((p) => [p.start, p.end])
+            .filter(
+              (p) =>
+                p.x === start.x &&
+                p.y > Math.min(start.y, end.y) &&
+                p.y < Math.max(start.y, end.y),
             )
-              crosses.push(c.x);
-          }
-      const direction = Math.sign(b.x - a.x);
-      for (const x of [...new Set(crosses)].sort(
-        (x, y) => (x - y) * direction,
-      )) {
-        const y = a.y,
-          r = 4;
-        const freeAbove = !obstacles.some(
-          (o) =>
-            x + r > o.x &&
-            x - r < o.x + o.width &&
-            y > o.y &&
-            y - 8 < o.y + o.height,
-        );
-        const offset = freeAbove ? -7 : 7;
-        const arc = `M${x - direction * r} ${y} Q${x} ${y + offset} ${x + direction * r} ${y}`;
-        d += ` L${x - direction * r} ${y} Q${x} ${y + offset} ${x + direction * r} ${y}`;
-        owner = "";
-        add("path", {
-          d: arc,
-          fill: "none",
-          stroke: "var(--surface, #fff)",
-          "stroke-width": 5,
-          class: "tia-wire-bridge-mask",
-          "pointer-events": "none",
-        });
-        const bridge = add("path", {
-          d: arc,
-          fill: "none",
-          stroke: "currentColor",
-          "stroke-width": 1.5,
-          class: "tia-wire-bridge",
-          "pointer-events": "none",
-        });
-        const title = document.createElementNS(svg.namespaceURI, "title");
-        title.textContent = "Crossing wires · no connection";
-        bridge.append(title);
-        bridges.push({ x, y });
+            .map((p) => p.y),
+        ),
+      ].sort((a, b) => (a - b) * Math.sign(end.y - start.y));
+      for (const y of taps) {
+        wireId = wire;
+        line(start.x, path.start.y, start.x, y);
+        path.start = { x: start.x, y };
       }
-      d += ` L${b.x} ${b.y}`;
     }
-    entry.path.e.setAttribute("d", d);
-    if (bridges.length)
-      entry.path.e.setAttribute("data-bridges", JSON.stringify(bridges));
+    const route = diagramRouter(
+      obstacles,
+      wirePaths.flatMap((p) => [p.start, p.end]),
+    );
+    let bottom = Math.max(70, ...obstacles.map((r) => r.y + r.height)) + 24;
+    let right = Math.max(width, ...obstacles.map((r) => r.x + r.width + 24));
+    const routed: {
+      path: (typeof wirePaths)[number];
+      points: DiagramPoint[];
+      group: string;
+    }[] = [];
+    for (const path of wirePaths) {
+      const group = netGroup(path.wire || "continuation-" + path.owner);
+      const occupied: DiagramSegment[] = routed
+        .filter((p) => p.group !== group)
+        .flatMap((p) =>
+          p.points.slice(1).map((end, i) => ({ start: p.points[i], end })),
+        );
+      const points = route(path.start, path.end, occupied);
+      if (!points.length) {
+        path.e.removeAttribute("d");
+        path.e.setAttribute("data-route-unresolved", "true");
+        continue;
+      }
+      path.e.setAttribute("data-wire", group);
+      routed.push({ path, points, group });
+      path.e.setAttribute("data-route", JSON.stringify(points));
+      path.e.setAttribute(
+        "d",
+        points.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" "),
+      );
+      bottom = Math.max(bottom, ...points.map((p) => p.y + 24));
+      right = Math.max(right, ...points.map((p) => p.x + 24));
+    }
+    // Unconnected nets may cross in a non-planar ladder graph. Draw a jumper
+    // instead of making the crossing look like an electrical junction.
+    for (const entry of routed) {
+      const bridges: DiagramPoint[] = [];
+      let d = `M${entry.points[0].x} ${entry.points[0].y}`;
+      for (let i = 1; i < entry.points.length; i++) {
+        const a = entry.points[i - 1],
+          b = entry.points[i];
+        const crosses: number[] = [];
+        if (a.y === b.y)
+          for (const other of routed.filter((p) => p.group !== entry.group))
+            for (let j = 1; j < other.points.length; j++) {
+              const c = other.points[j - 1],
+                e = other.points[j];
+              if (
+                c.x === e.x &&
+                c.x > Math.min(a.x, b.x) + 4 &&
+                c.x < Math.max(a.x, b.x) - 4 &&
+                a.y > Math.min(c.y, e.y) + 4 &&
+                a.y < Math.max(c.y, e.y) - 4
+              )
+                crosses.push(c.x);
+            }
+        const direction = Math.sign(b.x - a.x);
+        for (const x of [...new Set(crosses)].sort(
+          (x, y) => (x - y) * direction,
+        )) {
+          const y = a.y,
+            r = 4;
+          const freeAbove = !obstacles.some(
+            (o) =>
+              x + r > o.x &&
+              x - r < o.x + o.width &&
+              y > o.y &&
+              y - 8 < o.y + o.height,
+          );
+          const offset = freeAbove ? -7 : 7;
+          const arc = `M${x - direction * r} ${y} Q${x} ${y + offset} ${x + direction * r} ${y}`;
+          d += ` L${x - direction * r} ${y} Q${x} ${y + offset} ${x + direction * r} ${y}`;
+          owner = "";
+          add("path", {
+            d: arc,
+            fill: "none",
+            stroke: "var(--surface, #fff)",
+            "stroke-width": 5,
+            class: "tia-wire-bridge-mask",
+            "pointer-events": "none",
+          });
+          const bridge = add("path", {
+            d: arc,
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": 1.5,
+            class: "tia-wire-bridge",
+            "pointer-events": "none",
+          });
+          const title = document.createElementNS(svg.namespaceURI, "title");
+          title.textContent = "Crossing wires · no connection";
+          bridge.append(title);
+          bridges.push({ x, y });
+        }
+        d += ` L${b.x} ${b.y}`;
+      }
+      entry.path.e.setAttribute("d", d);
+      if (bridges.length)
+        entry.path.e.setAttribute("data-bridges", JSON.stringify(bridges));
+    }
+    rail.setAttribute("d", `M${railX} 15 V${bottom - 16}`);
+    svg.setAttribute("width", String(right));
+    svg.setAttribute("height", String(bottom));
+    const left = Math.min(
+      0,
+      ...obstacles.map((o) => o.x - 8),
+      ...routed.flatMap((r) => r.points.map((p) => p.x - 6)),
+    );
+    const top = Math.min(
+      0,
+      ...obstacles.map((o) => o.y - 8),
+      ...routed.flatMap((r) => r.points.map((p) => p.y - 9)),
+    );
+    right -= left;
+    bottom -= top;
+    svg.setAttribute("width", String(right));
+    svg.setAttribute("height", String(bottom));
+    svg.setAttribute("viewBox", `${left} ${top} ${right} ${bottom}`);
+    svg.style.width = right + "px";
+  } finally {
+    measure.remove();
   }
-  rail.setAttribute("d", `M${railX} 15 V${bottom - 16}`);
-  svg.setAttribute("width", String(right));
-  svg.setAttribute("height", String(bottom));
-  svg.setAttribute("viewBox", `0 0 ${right} ${bottom}`);
-  svg.style.width = right + "px";
-  measure.remove();
   const scroll = html("div");
   scroll.className = "tia-network";
   scroll.append(svg);
@@ -2030,6 +2285,7 @@ function drawNetwork(
 }
 
 export type TiaReference = {
+  line?: boolean;
   symbol: string;
   docId: string;
   nodeId: string;
@@ -2037,11 +2293,57 @@ export type TiaReference = {
   network: number;
   usage: string;
 };
+const refCache = new WeakMap<
+  Project,
+  { references: TiaReference[]; skipped: number }
+>();
 export function tiaReferences(project: Project) {
+  const cached = refCache.get(project);
+  if (cached) return cached;
   const references: TiaReference[] = [];
   let skipped = 0;
   for (const doc of project.documents) {
-    if (!/\.xml$/i.test(doc.name) || !doc.text) continue;
+    if (!doc.text) continue;
+    if (/\.scl$/i.test(doc.name)) {
+      const block =
+        project.nodes.find((n) => n.id === doc.nodeId)?.name || doc.name;
+      const code = tokenize(doc.text)
+        .map((t) =>
+          t.kind === "comment" ||
+          (t.kind === "string" && t.text.startsWith("'"))
+            ? t.text.replace(/[^\n]/g, " ")
+            : t.text,
+        )
+        .join("");
+      code.split("\n").forEach((line, i) => {
+        if (
+          /^\s*(?:FUNCTION(?:_BLOCK)?|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE)\b/i.test(
+            line,
+          )
+        )
+          return;
+        for (const match of line.matchAll(
+          /(?:#[\p{L}_][\p{L}\d_]*|"[^"]+")(?:\.[\p{L}_][\p{L}\d_]*)*/gu,
+        )) {
+          const tail = line.slice(match.index + match[0].length).trimStart();
+          references.push({
+            block,
+            symbol: match[0].replaceAll('"', ""),
+            nodeId: doc.nodeId,
+            docId: doc.id,
+            network: i + 1,
+            usage: tail.startsWith(":=")
+              ? "W"
+              : tail.startsWith("(")
+                ? "CALL"
+                : "?",
+            line: true,
+          });
+        }
+      });
+      continue;
+    }
+    if (!/\.xml$/i.test(doc.name)) continue;
     try {
       const { root, name } = parseTia(doc.text);
       const units = all(root, "SW.Blocks.CompileUnit");
@@ -2062,7 +2364,36 @@ export function tiaReferences(project: Project) {
         for (const instance of all(unit, "Instance"))
           add(symbol(instance), "INSTANCE");
         const net = all(unit, "FlgNet")[0];
-        if (!net) return;
+        if (!net) {
+          const st = all(unit, "StructuredText")[0];
+          if (st)
+            for (const a of all(st, "Access")) {
+              if (
+                !/^(Local|Global)Variable$/.test(a.getAttribute("Scope") || "")
+              )
+                continue;
+              let next = a.nextElementSibling;
+              while (next && ["Blank", "NewLine"].includes(next.localName))
+                next = next.nextElementSibling;
+              add(symbol(a), next?.getAttribute("Text") === ":=" ? "W" : "?");
+            }
+          return;
+        }
+        const partByUid = new Map(
+          Array.from(all(net, "Parts")[0]?.children || []).map((e) => [
+            e.getAttribute("UId"),
+            e,
+          ]),
+        );
+        const wiresByAccess = new Map<string, Element[]>();
+        for (const wire of all(net, "Wire"))
+          for (const conn of all(wire, "IdentCon")) {
+            const uid = conn.getAttribute("UId");
+            if (!uid) continue;
+            const list = wiresByAccess.get(uid) || [];
+            list.push(wire);
+            wiresByAccess.set(uid, list);
+          }
         for (const access of Array.from(
           all(net, "Parts")[0]?.children || [],
         ).filter(
@@ -2072,16 +2403,19 @@ export function tiaReferences(project: Project) {
               e.getAttribute("Scope") || "",
             ),
         )) {
+          for (const nested of all(access, "Access"))
+            if (
+              /^(Global|Local)Variable$/.test(
+                nested.getAttribute("Scope") || "",
+              )
+            )
+              add(symbol(nested), "R");
           const usages = new Set<string>();
-          for (const wire of all(net, "Wire").filter((w) =>
-            all(w, "IdentCon").some(
-              (c) => c.getAttribute("UId") === access.getAttribute("UId"),
-            ),
-          )) {
+          for (const wire of wiresByAccess.get(
+            access.getAttribute("UId") || "",
+          ) || []) {
             for (const con of all(wire, "NameCon")) {
-              const part = Array.from(all(net, "Parts")[0].children).find(
-                (e) => e.getAttribute("UId") === con.getAttribute("UId"),
-              );
+              const part = partByUid.get(con.getAttribute("UId"));
               const pin = con.getAttribute("Name") || "";
               const param =
                 part &&
@@ -2092,17 +2426,29 @@ export function tiaReferences(project: Project) {
               const kind = part?.getAttribute("Name");
               usages.add(
                 section === "InOut" ||
-                  (kind === "Sr" && pin === "operand") ||
+                  ((kind === "Sr" || kind === "Rs") && pin === "operand") ||
+                  (pin === "bit" && /^(P|N)Contact$/.test(kind || "")) ||
                   (kind === "DeviceStates" && pin === "STATE")
                   ? "R/W"
                   : section === "Output" ||
-                      /^(out\d*|q|et|eno|ret_val)$/i.test(pin) ||
-                      (kind === "Coil" && pin === "operand")
+                      section === "Return" ||
+                      (section !== "Input" &&
+                        /^(out\d*|q[ud]?|cv|et|eno|ret_val)$/i.test(pin)) ||
+                      (/^[SR]?Coil$/.test(kind || "") && pin === "operand")
                     ? "W"
                     : section === "Input" ||
-                        ["Contact", "PContact", "Add", "TON"].includes(
-                          kind || "",
-                        )
+                        [
+                          "Contact",
+                          "PContact",
+                          "NContact",
+                          "Add",
+                          "TON",
+                          "TP",
+                          "TOF",
+                          "TONR",
+                          "Move",
+                          ...comparisons.keys(),
+                        ].includes(kind || "")
                       ? "R"
                       : "?",
               );
@@ -2115,6 +2461,7 @@ export function tiaReferences(project: Project) {
       skipped++;
     }
   }
+  refCache.set(project, { references, skipped });
   return { references, skipped };
 }
 export function matchingReferences(
@@ -2122,7 +2469,11 @@ export function matchingReferences(
   query: string,
   localNode?: string,
 ) {
-  const q = query.trim().replace(/"/g, "").toLocaleLowerCase();
+  const q = query
+    .trim()
+    .replace(/"/g, "")
+    .replace(/,\s+/g, ",")
+    .toLocaleLowerCase();
   if (!q) return [];
   return refs.filter(
     (r) =>
@@ -2232,7 +2583,9 @@ function tiaDataTable(
         const flag = all(
           child(m, "AttributeList") || m,
           "BooleanAttribute",
-        ).find((e) => e.getAttribute("Name") === key);
+        ).find(
+          (e) => e.getAttribute("Name") === key && e.closest("Member") === m,
+        );
         return flag ? flag.textContent === "true" : undefined;
       }),
       comment: child(m, "Comment")
@@ -2244,39 +2597,71 @@ function tiaDataTable(
         : "",
     };
     const children = members(m);
-    if (children.length) {
-      row.children = children.map((c) => memberRow(c, path + ".", row.retain));
-      row.open = true;
-    }
-    const array = dt.match(/^Array\[(-?\d+)\.\.(-?\d+)\] of (.+)$/i);
-    if (array && !children.length) {
-      const lo = Number(array[1]),
-        hi = Number(array[2]);
-      if (Number.isSafeInteger(lo) && Number.isSafeInteger(hi) && hi >= lo)
-        row.load = () => {
+    const array = dt.match(/^Array\s*\[([^\]]+)\]\s+of\s+(.+)$/i);
+    if (array) {
+      const ranges = array[1].split(",").map((dim) => {
+        const m = dim.trim().match(/^(-?\d+)\s*\.\.\s*(-?\d+)$/);
+        return m ? [Number(m[1]), Number(m[2])] : [NaN, NaN];
+      });
+      const total = ranges.reduce((n, [a, b]) => n * (b - a + 1), 1);
+      if (
+        ranges.length <= 6 &&
+        Number.isSafeInteger(total) &&
+        ranges.every(
+          ([a, b]) =>
+            Number.isSafeInteger(a) && Number.isSafeInteger(b) && b >= a,
+        )
+      ) {
+        const keyAt = (n: number) => {
+          const coords: number[] = [];
+          for (let j = ranges.length - 1; j >= 0; j--) {
+            const [a, b] = ranges[j],
+              span = b - a + 1;
+            coords.unshift(a + (n % span));
+            n = Math.floor(n / span);
+          }
+          return "[" + coords.join(",") + "]";
+        };
+        const loadRange = (start: number, end: number): Row[] => {
           const entries: Row[] = [];
-          for (let i = lo; i <= hi && entries.length < 200; i++)
-            entries.push({
-              name: `[${i}]`,
-              path: `${path}[${i}]`,
-              datatype: array[3],
-              start: explicit ? "" : defaults(array[3]),
-              inferred: !explicit,
-              retain: row.retain,
-            });
-          if (hi - lo >= 200)
-            entries.push({
-              name: ui(
-                "First 200 elements shown",
-                "Wyświetlono pierwsze 200 elementów",
-              ),
-              path,
-              datatype: "",
-              start: "",
-              retain: "",
-            });
+          const step = end - start > 200 ? Math.ceil((end - start) / 100) : 1;
+          for (let i = start; i < end; i += step) {
+            const key = keyAt(i),
+              last = Math.min(end, i + step);
+            if (step > 1) {
+              entries.push({
+                name: key + " … " + keyAt(last - 1),
+                path: "",
+                datatype: "",
+                start: "",
+                retain: "",
+                group: true,
+                load: () => loadRange(i, last),
+              });
+            } else {
+              const entry: Row = {
+                name: key,
+                path: path + key,
+                datatype: array[2],
+                start: explicit ? "" : defaults(array[2]),
+                inferred: !explicit,
+                retain: row.retain,
+              };
+              if (children.length)
+                entry.load = () =>
+                  children.map((c) =>
+                    memberRow(c, entry.path + ".", row.retain),
+                  );
+              entries.push(entry);
+            }
+          }
           return entries;
         };
+        row.load = () => loadRange(0, total);
+      }
+    } else if (children.length) {
+      row.children = children.map((c) => memberRow(c, path + ".", row.retain));
+      row.open = true;
     }
     return row;
   };
@@ -2443,7 +2828,17 @@ export function structuredText(source: Element): string {
       Math.min(1000, Math.max(0, Number(e.getAttribute("Num")) || 1));
     if (e.localName === "Blank") return " ".repeat(count());
     if (e.localName === "NewLine") return "\n".repeat(count());
-    if (e.localName === "Token") return e.getAttribute("Text") || "";
+    if (e.localName === "Token")
+      return e.getAttribute("Text") ?? e.textContent ?? "";
+    if (e.localName === "Text" || e.localName === "ConstantValue")
+      return e.textContent || "";
+    if (e.localName === "BlockComment")
+      return "(*" + (e.textContent || "") + "*)";
+    if (e.localName === "Access" && e.getAttribute("Scope") === "LocalConstant")
+      return symbol(e);
+    if (e.localName === "Component") return e.getAttribute("Name") || "";
+    if (e.localName === "StructuredText" && !e.children.length)
+      return e.textContent || "";
     if (e.localName === "LineComment")
       return "//" + (all(e, "Text")[0]?.textContent || "");
     if (
@@ -2483,7 +2878,7 @@ export function structuredText(source: Element): string {
         e.getAttribute("Name") || all(e, "ConstantValue")[0]?.textContent || ""
       );
     const children = Array.from(e.children).map(render).join("");
-    if (e.localName === "Instruction")
+    if (e.localName === "Instruction" || e.localName === "CallInfo")
       return (e.getAttribute("Name") || "") + children;
     return children;
   }

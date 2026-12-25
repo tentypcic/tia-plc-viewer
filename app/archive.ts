@@ -124,9 +124,25 @@ export async function exportZip(
 }
 export async function readImport(
   file: File,
+  warnings?: string[],
 ): Promise<{ projects: Project[]; assets: Asset[] }> {
   if (!file.size || file.size > MAX_ARCHIVE)
     throw Error("File must be nonempty and ≤250 MiB");
+  if (/\.(xml|scl)$/i.test(file.name)) {
+    if (file.size > 50 * 1024 * 1024) throw Error("Source exceeds 50 MiB");
+    const text = await decodeText(file);
+    return {
+      projects: [
+        importTia(
+          { [file.name]: text },
+          file.name.replace(/\.[^.]+$/, ""),
+          [],
+          warnings,
+        ),
+      ],
+      assets: [],
+    };
+  }
   if (/\.zip$/i.test(file.name)) {
     let total = 0,
       count = 0;
@@ -166,6 +182,7 @@ export async function readImport(
             xml,
             file.name.replace(/\.zip$/i, ""),
             Object.keys(files).filter((path) => path.endsWith("/")),
+            warnings,
           ),
         ],
         assets: [],

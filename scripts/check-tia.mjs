@@ -72,7 +72,92 @@ try {
       } catch {}
       if (unsafeAccepted) throw Error("Large XML must still reject entities");
     }
+    {
+      const { readImport } = await import("/app/archive.ts");
+      const source = files["Program blocks/SampleCycle.xml"];
+      const dynamic = source.replace(
+        '<Component Name="observed"/>',
+        '<Component Name="Belka" AccessModifier="Array"><Access Scope="LocalVariable"><Symbol><Component Name="i"/></Symbol></Access><Access Scope="LiteralConstant"><Constant><ConstantValue>2</ConstantValue></Constant></Access></Component><Component Name="Pozycja"/>',
+      );
+      const data = await readImport(new File([dynamic], "belt.xml"));
+      const refs = tiaReferences(data.projects[0]).references;
+      if (
+        !refs.some(
+          (r) => r.symbol === "#Belka[#i,2].Pozycja" && r.usage === "W",
+        ) ||
+        !refs.some((r) => r.symbol === "#i" && r.usage === "R")
+      )
+        throw Error("dynamic array operand");
+      const preview = tiaView(dynamic);
+      preview.querySelector(".network-source").click();
+      if (
+        !preview
+          .querySelector(".network-source-body")
+          .textContent.includes("#Belka[#i,2].Pozycja") ||
+        !preview
+          .querySelector(".network-source-body")
+          .textContent.includes("DemoControl [10].MotorOn")
+      )
+        throw Error("Wire inspector lost an endpoint");
+      const broken = source.replace(
+        'NameCon UId="10" Name="en"',
+        'NameCon UId="999" Name="en"',
+      );
+      if (!tiaView(broken).querySelector(".tia-warning"))
+        throw Error("missing terminal not flagged");
+      const duplicated = source.replace(
+        "</Parts>",
+        '<Part UId="10" Name="Coil"/></Parts>',
+      );
+      if (!tiaView(duplicated).querySelector(".tia-warning"))
+        throw Error("duplicate part not flagged");
+      const warnings = [];
+      const mix = importTia(
+        {
+          "main.xml": source,
+          "extra.xml": "<Document><Vendor/></Document>",
+          "ctrl.scl":
+            "// heading\n{ S7_Optimized_Access := 'TRUE' }\nFUNCTION_BLOCK \"FBA\"\nBEGIN\n#A := TRUE; // #B\nEND_FUNCTION_BLOCK",
+        },
+        "Partial",
+        [],
+        warnings,
+      );
+      if (
+        warnings.length !== 1 ||
+        mix.documents.length !== 3 ||
+        !mix.nodes.some((n) => n.blockType === "OTHER" && n.kind === "block")
+      )
+        throw Error("source retention");
+      const sclRefs = tiaReferences(mix).references.filter((r) => r.line);
+      if (
+        sclRefs.length !== 1 ||
+        sclRefs[0].network !== 5 ||
+        sclRefs[0].usage !== "W"
+      )
+        throw Error("SCL location");
+      for (const xml of ["<bad>", "<!DOCTYPE Document><Document/>"]) {
+        let failed = false;
+        try {
+          importTia({ "bad.xml": xml }, "Invalid", [], []);
+        } catch {
+          failed = true;
+        }
+        if (!failed) throw Error("unsafe XML accepted");
+      }
+    }
     const sample = files["Program blocks/DemoData.xml"];
+    const matrix = tiaView(
+      sample.replace("Array[1..3] of Real", "Array[0..60, 0..30] of Real"),
+    );
+    const expand = (path) =>
+      matrix.querySelector('[data-path="' + path + '"] button').click();
+    expand("Samples");
+    const groups = matrix.querySelectorAll('tr[data-path=""] button');
+    groups[groups.length - 1].click();
+    if (!matrix.querySelector('tr[data-path="Samples[60,30]"]'))
+      throw Error("2D array bounds");
+
     for (const rootType of [
       "SW.Blocks.ArrayDB",
       "SW.TechnologicalObjects.TechnologicalInstanceDB",

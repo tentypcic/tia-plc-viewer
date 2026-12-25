@@ -1,6 +1,6 @@
 # TIA Openness XML documentation preview
 
-The importer accepts a ZIP of XML exports for one PLC. It preserves relative folder paths and original XML text and creates a new Viewer project. Direct `.ap*` and `.zap*` archives are not supported. Use copy mode to retain existing projects.
+The importer accepts a single XML or SCL file or a ZIP of VCI exports for one PLC. It preserves relative folder paths and original XML text and creates a new Viewer project. Direct `.ap*` and `.zap*` archives are not supported. Use copy mode to retain existing projects.
 
 The supplied V18 reference was verified locally: eight objects, five wired networks and three empty networks. User files and screenshots are not published. `tests/fixtures/tia` contains an independently authored synthetic conveyor example with five XML objects, two wired networks and one empty network.
 
@@ -9,10 +9,10 @@ The supplied V18 reference was verified locally: eight objects, five wired netwo
 - The XML parser reads object attributes and namespaced interface sections, recursively expanding nested members and retaining declared types/start values.
 - FlgNet `Access` elements provide local/global operands and constants. Array indices and instance symbols are shown.
 - `Wire` connects `NameCon` instruction pins, `IdentCon` operands, power rails and open connectors by `UId`.
-- Double-click a resolved FC/FB call box (or focus it and press Enter) to open the target XML document in a tab and reveal it in the project tree. Targets are resolved by exact XML name and block type within the current project; missing or ambiguous targets remain inactive.
+- Double-click a resolved FC/FB call box (or focus it and press Enter) to open the target XML document in a tab and reveal it in the project tree. Targets are resolved by case-insensitive name and block type within the current project; missing or ambiguous targets remain inactive.
 - Calls use parameter sections to distinguish input/output pins. Open connectors are shown as open; no simulated values are invented.
 - SVG layout computes instruction columns from connectivity. Contacts and coils use ladder symbols; SR, TON, ADD and FC/FB calls use pin-labelled boxes. Networks and interfaces collapse independently.
-- XML is never inserted as HTML. The importer rejects DTD/entity declarations, malformed XML, traversal paths, excessive ZIP entries and unsupported object roots. Import writes remain transactional.
+- XML is never inserted as HTML. The importer rejects DTD/entity declarations, malformed XML, traversal paths, and excessive ZIP entries. The interactive importer retains unsupported well-formed documents as OTHER and lists them after import. Import writes remain transactional.
 
 ## Scope and limits
 
@@ -20,7 +20,7 @@ This is a documentation preview, not a TIA runtime, compiler or equivalent edito
 
 Complex branching, junctions, GRAPH, FBD and vendor instructions need further implementation and reference exports. Basic negated contacts, N contacts, SET/RESET coils and StructuredText token reconstruction are supported; this is not full SCL semantic analysis. Networks with unrecognized instructions carry the approximation marker; unsupported network source languages point to the XML download. Do not assume a generic or branched diagram reproduces all execution semantics. UDT declarations are displayed; there is no cross-file type resolver or hardware-symbol resolver.
 
-DB/UDT tables show explicitly exported `StartValue` or `DefaultValue`. When absent, basic Bool, string and numeric type defaults are shown in muted text with a tooltip; these are not live values. Unsupported type defaults remain empty. Retain shows the exported state or an em dash when unspecified. Nested members expand/collapse, and one-dimensional array previews lazily show up to 200 elements. Unconnected pins do not display live timer or numeric values.
+DB/UDT tables show explicitly exported `StartValue` or `DefaultValue`. When absent, basic Bool, string and numeric type defaults are shown in muted text with a tooltip; these are not live values. Unsupported type defaults remain empty. Retain shows the exported state or an em dash when unspecified. Nested members expand/collapse, and arrays with up to six numeric dimensions expand in lazy groups of at most 200 elements. Unconnected pins do not display live timer or numeric values.
 
 ## Checks
 
@@ -37,7 +37,7 @@ The reference browser script checks rendering and the real workspace, folder tog
 
 Use **Cross-reference** in a block header to find calls, instance references and symbolic operands in imported XML networks. Enter an exact block/symbol name; a DB name also includes member/array references. `#` locals are scoped to the block from which the dialog was opened. Results show the source block, network and access classification: R, W, R/W or `?` when the instruction/pin is not recognized. Click a result to open and highlight its network.
 
-This index covers imported XML networks only, not PDF, SCL text, hardware references or indirect/runtime accesses. No results means no matches in that available subset, not proof that a variable is unused. Results are limited to 500 displayed entries; invalid XML files are counted as skipped.
+The index also includes StructuredText variable accesses and a lexical subset of SCL (local and quoted symbols, assignments and calls). The index cannot establish that a variable is unused. Hardware, runtime and indirect access can be absent. Load more results in groups of 150. Use Dock below to retain the results while navigating with F3 and Shift+F3.
 
 **Expand all networks** and **Collapse all networks** affect only the current block's network panels. Interface tables retain their state.
 
@@ -45,7 +45,7 @@ This index covers imported XML networks only, not PDF, SCL text, hardware refere
 
 TIA ZIP import also accepts `.scl` source files, ArrayDB and TechnologicalInstanceDB XML. Source declarations identify FC/FB/OB names and types, and resolved calls can open imported SCL documents. Safety language metadata marks F-blocks. Technology objects show exported interface members, including inherited sections; Motion parameter/configuration editors are not reconstructed.
 
-StructuredText inside a LAD block is rebuilt from tokens, accesses, instructions, blanks, newlines and line comments and shown with lexical highlighting. Cross-reference still indexes FlgNet, not StructuredText or standalone SCL. ArrayDB shows the existing array data preview.
+StructuredText inside a LAD block is rebuilt from tokens, accesses, instructions, blanks, newlines and line comments and shown with lexical highlighting. SCL access classifications are partial. ArrayDB shows the existing array data preview.
 
 Networks containing branching or generic instructions carry a visible approximation notice. Long parameter names get wider boxes and horizontal scrolling; long labels have a full-name tooltip. The diagram remains a computed documentation layout. It does not execute safety or motion logic.
 
@@ -67,7 +67,7 @@ MOVE instructions have EN/ENO and IN/OUT1 pins. FlgNet `O` parts are shown as wi
 
 LocalConstant accesses retain their symbolic name and show an explicitly exported value or a supported elementary type default (for example Int zero). If the declaration cannot be resolved, the name remains visible without a fabricated value. Open call inputs show only an explicitly exported default from a uniquely resolved target interface; the label is muted and its tooltip says that the pin is unassigned. This is not an online value.
 
-The default 100% scale uses the same base font/symbol geometry across networks, with horizontal scrolling for wide networks. Diagram scale applies 50/75/100/125/150% to all networks in the current block; Fit width is a separate option. Compact column spacing and extra separation for SR reset paths reduce excessive whitespace and label collisions. Approximation information is available via the ≈ marker on relevant network headers.
+Auto scale shrinks diagrams as needed down to 80% with scrolling for wider diagrams. Diagram scale applies 50/75/100/125/150% to all networks in the current block; Fit width is a separate option. Compact column spacing and extra separation for SR reset paths reduce excessive whitespace and label collisions. Approximation information is available via the ≈ marker on relevant network headers.
 
 ## Operand spacing, safety provenance and credit
 
@@ -85,3 +85,10 @@ The larger private reference was checked across all 720 rendered LAD networks. T
 The renderer reserves the complete incoming branch height (including OR branches and edge memory), measures text in the browser's actual font, and packs labels with contact symbols and pin endpoints. Orthogonal routes avoid instruction and label interiors. Routing prefers fewer bends and separated tracks for unrelated signals. Where distinct nets still cross, a small jumper arc marks the absence of a connection; dots remain reserved for actual source-wire junctions. Disabled ENO connectors and intermediate coils do not get invented full-width continuation wires.
 
 `app/tia-routing.ts` contains the obstacle router. Unit tests exercise staggered obstacles, separate wire tracks, floating-point SVG edges and inaccessible endpoints. `npm run test:tia` also runs independent mixed-FB, multiline-label, pulse/OR and coil-fanout geometry checks in light and dark themes. Original customer XML, PDFs, screenshots and the private corpus audit remain outside the public repository.
+
+
+## Checking a questionable network
+
+Open **Connections / XML** in the network. The table follows the exported connector order and shows UIds and pin names independently of SVG layout. The XML disclosure displays a serialization of that compile unit. Download the source for the complete file. If routing fails, the viewer suppresses the failed path and reports an incomplete diagram. Compare complex networks with the original engineering project.
+
+Use **Analysis** for the call hierarchy, multiple write locations, unclassified references and CSV tag export. **Alt+Left / Right** follow the current session's document history. **Ctrl+G** opens a network by number. Pin the current document with the split button before navigating to another block.

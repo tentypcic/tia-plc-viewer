@@ -108,7 +108,12 @@ async function addNode(page, kind, name) {
       exact: true,
     })
     .click();
-  for (const label of ["Notatki", "Kod alarmu", "Co zrobić", "Sekwencja / warunki"])
+  for (const label of [
+    "Notatki",
+    "Kod alarmu",
+    "Co zrobić",
+    "Sekwencja / warunki",
+  ])
     assert.equal(await page.getByLabel(label, { exact: true }).count(), 0);
   await page.getByLabel("Nazwa", { exact: true }).fill(name);
   if (kind === "block")
@@ -228,12 +233,22 @@ test("portable ZIP roundtrip restores local attachments into a fresh browser", a
     page.waitForEvent("download"),
     page.getByRole("button", { name: "↓ XML/SCL ZIP", exact: true }).click(),
   ]);
-  const sourceZip = unzipSync(new Uint8Array(await readFile(await sourceDownload.path())));
-  const sourcePath = Object.keys(sourceZip).find((entry) => entry.endsWith("/Program.scl"));
+  const sourceZip = unzipSync(
+    new Uint8Array(await readFile(await sourceDownload.path())),
+  );
+  const sourcePath = Object.keys(sourceZip).find((entry) =>
+    entry.endsWith("/Program.scl"),
+  );
   assert.ok(sourcePath);
-  assert.equal(Buffer.from(sourceZip[sourcePath]).toString("utf8"), "REGION Test\nEND_REGION");
+  assert.equal(
+    Buffer.from(sourceZip[sourcePath]).toString("utf8"),
+    "REGION Test\nEND_REGION",
+  );
   assert.ok(!sourceZip["manifest.json"]);
-  await page.locator(".explorer-footer").getByRole("button", { name: "Więcej" }).click();
+  await page
+    .locator(".explorer-footer")
+    .getByRole("button", { name: "Więcej" })
+    .click();
   const dl = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Kopia ZIP", exact: true }).click();
   const downloaded = await dl;
@@ -262,7 +277,10 @@ test("portable ZIP roundtrip restores local attachments into a fresh browser", a
 test("TIA source ZIP keeps the project tree and opens again in Viewer", async () => {
   const { context, page } = await setup();
   await page.goto(base + "?demo=1");
-  const button = page.getByRole("button", { name: "↓ XML/SCL ZIP", exact: true });
+  const button = page.getByRole("button", {
+    name: "↓ XML/SCL ZIP",
+    exact: true,
+  });
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     button.click(),
@@ -270,7 +288,9 @@ test("TIA source ZIP keeps the project tree and opens again in Viewer", async ()
   const file = await download.path();
   const zip = unzipSync(new Uint8Array(await readFile(file)));
   assert.deepEqual(
-    Object.keys(zip).filter((entry) => !entry.endsWith("/")).sort(),
+    Object.keys(zip)
+      .filter((entry) => !entry.endsWith("/"))
+      .sort(),
     [
       "PLC data types/UDT_LineInfo.xml",
       "PLC tags/LineTags.xml",
@@ -657,16 +677,12 @@ test("GitHub Pages slug redirects preserve the repository root without redirect 
   const { context, page } = await setup([legacy()]);
   await page.goto(base + "alpha/");
   await page.getByRole("heading", { name: "Alpha", exact: true }).waitFor();
-  assert.ok(
-    page.url().includes("/tia-plc-viewer/viewer.html?slug=alpha"),
-  );
+  assert.ok(page.url().includes("/tia-plc-viewer/viewer.html?slug=alpha"));
   await page.goto(base + "nested/unknown/");
   await page
     .getByRole("heading", { name: "Dokumentacja pod kontrolą." })
     .waitFor();
-  assert.ok(
-    page.url().includes("/tia-plc-viewer/viewer.html?slug=unknown"),
-  );
+  assert.ok(page.url().includes("/tia-plc-viewer/viewer.html?slug=unknown"));
   assert.equal((await getProjects(page)).length, 1);
   await context.close();
 });
@@ -706,6 +722,47 @@ test("import errors stay readable inside the dialog and allow retry or cancel", 
   assert.equal((await getProjects(page)).length, 0);
   await dialog.getByRole("button", { name: "Anuluj", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+test("TIA navigation, persistent reference panel, split view and call analysis", async () => {
+  const { context, page, errors } = await setup();
+  await page
+    .getByRole("button", { name: "Wczytaj przykład", exact: true })
+    .click();
+  await page.locator(".viewer .tia-network").first().waitFor();
+  await page
+    .getByRole("button", { name: "Cross-reference: #CyclePermit", exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Przypnij na dole" }).click();
+  await page.getByLabel("Dostęp", { exact: true }).selectOption("W");
+  assert.equal(await page.locator(".reference-dock .xref-result").count(), 1);
+  await page.keyboard.press("F3");
+  await page.locator(".xref-hit").waitFor();
+  await page
+    .getByRole("button", { name: "Przypnij lub zamknij drugi widok" })
+    .click();
+  await page.locator(".pinned-view .tia-network").first().waitFor();
+  await page
+    .locator(".viewer")
+    .getByRole("link", { name: "FB_Conveyor" })
+    .dblclick();
+  await page
+    .locator(".viewer .node-title-line h2")
+    .filter({ hasText: "FB_Conveyor" })
+    .waitFor();
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page
+    .locator(".viewer .node-title-line h2")
+    .filter({ hasText: "Main" })
+    .waitFor();
+  await page.getByRole("button", { name: "Analiza", exact: true }).click();
+  await page
+    .locator(".inspection")
+    .getByText("Main [OB1]", { exact: true })
+    .click();
+  await page.locator(".inspect-call").first().waitFor();
   assert.deepEqual(errors, []);
   await context.close();
 });
