@@ -1572,16 +1572,16 @@ form > .dialog-actions {
   stroke-linejoin: round;
 }
 .node-icon.ob {
-  --ink: #8044af;
+  --ink: #8742c6;
 }
 .node-icon.fc {
-  --ink: #197044;
+  --ink: #13844e;
 }
 .node-icon.fb {
-  --ink: #155fad;
+  --ink: #126ec3;
 }
 .node-icon.db {
-  --ink: #5547b3;
+  --ink: #3852ae;
 }
 .node-icon.udt {
   --ink: #aa4d12;
@@ -1637,6 +1637,46 @@ form > .dialog-actions {
 .node-title-line .node-icon svg {
   width: 17px;
   height: 17px;
+}
+.node-icon.plc-module {
+  min-width: 20px;
+  padding: 0;
+  background: none;
+}
+.node-icon.plc-module::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: url("./plc-blocks.svg") var(--offset, 0%) center/400% 100%
+    no-repeat;
+}
+.plc-module.fc {
+  --offset: calc(100% / 3);
+}
+.plc-module.fb {
+  --offset: calc(200% / 3);
+}
+.plc-module.db {
+  --offset: 100%;
+}
+.tree-row .plc-module:not(.safety)::after {
+  content: none;
+}
+.node-title-line .plc-module {
+  gap: 6px;
+}
+.node-title-line .plc-module::before {
+  width: 26px;
+  height: 26px;
+}
+.node-icon.plc-module.safety {
+  background: #ffe175;
+  padding: 0 4px;
+}
+@media (forced-colors: active) {
+  .tree-row .plc-module:not(.safety)::after {
+    content: attr(data-label);
+  }
 }
 .xref-results {
   max-height: 55vh;
