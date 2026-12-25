@@ -766,3 +766,24 @@ test("TIA navigation, persistent reference panel, split view and call analysis",
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("PLC folders, UDT and tag icons stay distinct after collapsing groups", async () => {
+  const { context, page, errors } = await setup();
+  await page
+    .getByRole("button", { name: "Wczytaj przykład", exact: true })
+    .click();
+  const tree = page.getByRole("tree");
+  await tree.locator(".folder-program.opened").waitFor();
+  await tree.locator(".folder-variables.opened").waitFor();
+  await tree.locator(".folder-types.opened").waitFor();
+  await tree.getByText("Conveyor", { exact: true }).click();
+  await tree.locator(".folder-group.folder").waitFor();
+  await tree.getByText("LineTags [1]", { exact: true }).click();
+  await page.locator(".node-title-line .tags.tree-symbol").waitFor();
+  assert.equal(await page.locator(".tia-tag-icon").count(), 1);
+  await tree.getByText("UDT_LineInfo", { exact: true }).click();
+  await page.locator(".node-title-line .udt.tree-symbol").waitFor();
+  assert.equal(await page.locator(".tia-tag-icon").count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});

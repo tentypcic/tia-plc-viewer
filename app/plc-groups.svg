@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40" viewBox="0 0 100 40">
+  <defs>
+    <linearGradient id="gold" x2="65%" y2="100%">
+      <stop stop-color="#ffcf56"/><stop offset=".52" stop-color="#fff5c3"/><stop offset="1" stop-color="#ffd257"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="100%" y2="70%">
+      <stop stop-color="#fff"/><stop offset=".6" stop-color="#f8faff"/><stop offset="1" stop-color="#c4cef5"/>
+    </linearGradient>
+    <linearGradient id="tag" x2="25%" y2="100%">
+      <stop stop-color="#c787ff"/><stop offset="1" stop-color="#6535bf"/>
+    </linearGradient>
+    <path id="folder" d="M1.5 2.5H8L10 5H17.5V17.5H1.5Z" fill="url(#gold)" stroke="#b37c13"/>
+    <g id="open">
+      <use href="#folder"/>
+      <path d="M1.5 17.5L3.5 7.5H19L17 17.5Z" fill="url(#gold)" stroke="#ae7516"/>
+    </g>
+    <g id="folders">
+      <use href="#folder"/><use href="#folder" x="20"/><use href="#folder" x="40"/><use href="#folder" x="60"/>
+    </g>
+    <g id="marks">
+      <path fill="#123eff" d="M5 8h4v2H5zm1 3h1v3h3v1H6zm5 0h4v2h-4zm0 3h4v2h-4z"/>
+      <path fill="#323e53" d="M26 11h4V9h7v4h3v2h-3v4h-7v-2h-4v-2h4v-2h-4z"/>
+      <path fill="#728098" d="M31 10h5v7h-5z"/><path fill="#fff" d="M33 12h3v3h-3z"/>
+      <path d="M45 15h4l2-4h8v8h-8l-2-2h-4Z" fill="url(#tag)" stroke="#39206b"/>
+      <circle cx="52" cy="15" r="1" fill="#fff"/>
+      <path fill="url(#paper)" stroke="#53638e" d="M69.5 8.5h9v11h-9Z"/>
+      <path fill="#394972" d="M71 10h1v7h3v-1h-2v-3h2v-1h-3v-2zm4 1h2v2h-2zm0 4h2v2h-2z"/>
+    </g>
+  </defs>
+  <use href="#folders"/><use href="#marks"/>
+  <g transform="translate(0 20)">
+    <use href="#open"/><use href="#open" x="20"/><use href="#open" x="40"/><use href="#open" x="60"/>
+    <use href="#marks"/>
+  </g>
+  <path d="M83.5 1.5H94L97 4.5V18.5H83.5Z" fill="url(#paper)" stroke="#7886a6"/>
+  <path d="M93.5 2V5H97" fill="none" stroke="#7886a6"/>
+  <path fill="#354569" d="M86 4h2v3h3v1h-3v4h3v1h-3v3h-2zm5 2h4v3h-4zm0 5h4v3h-4z"/>
+  <path d="M81.5 21.5h11v14h-11Z" fill="url(#paper)" stroke="#7886a6"/>
+  <path fill="#23305b" d="M83 24h2v2h-2zm3 0h5v2h-5zm-3 3h2v2h-2zm3 0h5v2h-5zm-3 3h2v2h-2zm3 0h5v2h-5z"/>
+  <path d="M85 35l5-4h9v8h-9Z" fill="url(#tag)" stroke="#382174"/>
+  <circle cx="90" cy="35" r="1.25" fill="#fff"/>
+</svg>
