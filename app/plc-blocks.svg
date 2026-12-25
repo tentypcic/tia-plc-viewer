@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="20" viewBox="0 0 80 20">
+  <defs>
+    <linearGradient id="ob" x2="65%" y2="100%">
+      <stop stop-color="#df36ff"/><stop offset=".52" stop-color="#af12eb"/><stop offset="1" stop-color="#6100af"/>
+    </linearGradient>
+    <linearGradient id="fc" x2="65%" y2="100%">
+      <stop stop-color="#54dc42"/><stop offset=".52" stop-color="#15a42a"/><stop offset="1" stop-color="#006b28"/>
+    </linearGradient>
+    <linearGradient id="fb" x2="65%" y2="100%">
+      <stop stop-color="#26d4ff"/><stop offset=".52" stop-color="#008fff"/><stop offset="1" stop-color="#0041bf"/>
+    </linearGradient>
+    <linearGradient id="db" x2="100%" y2="35%">
+      <stop stop-color="#889cff"/><stop offset=".5" stop-color="#5262f6"/><stop offset="1" stop-color="#2426b9"/>
+    </linearGradient>
+    <g id="block">
+      <path fill="#101437" opacity=".23" d="M5 6h12v4h3v3h-3v5H5v-2H1v-3h4v-3H1V7h4Z"/>
+      <path fill="currentColor" d="M0 6h5v3H0zm0 5h5v3H0zm15-3h5v3h-5zM4 4h12v13H4z"/>
+      <path d="M0 6h5v1H0zm0 5h5v1H0zm15-3h5v1h-5zM4 3h12v12H4Z"/>
+      <path fill="currentColor" d="M8 6h8v7H8Z"/>
+      <path fill="inherit" d="M9 7h6v6H9Z"/>
+      <path fill="#fff" opacity=".22" d="M4 3h12v1H4zm5 4h6v6H9z"/>
+    </g>
+  </defs>
+  <use href="#block" color="#4d008e" fill="url(#ob)"/>
+  <use href="#block" x="20" color="#00511f" fill="url(#fc)"/>
+  <use href="#block" x="40" color="#002a8e" fill="url(#fb)"/>
+  <g transform="translate(60)">
+    <ellipse cx="11" cy="16" rx="6.5" ry="3" fill="#141b52" opacity=".2"/>
+    <path d="M3.5 5h13v10a6.5 3.4 0 0 1-13 0Z" fill="#16178d"/>
+    <path d="M3.5 5h13v9a6.5 3.4 0 0 1-13 0Z" fill="url(#db)"/>
+    <ellipse cx="10" cy="5" rx="6.5" ry="3.3" fill="#99a9ff"/>
+  </g>
+</svg>
