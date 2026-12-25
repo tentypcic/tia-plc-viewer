@@ -1,3 +1,4 @@
+import { blockIcon } from "./block-icons";
 import { inspect } from "./inspection";
 import type { TiaReference } from "./tia";
 import "./style.css";
@@ -922,7 +923,7 @@ function render() {
   const rail = el("aside", "rail");
   append(
     rail,
-    button("P", () => back(), "brand", "PLC Viewer"),
+    button("", () => back(), "brand", "PLC Viewer"),
     button(
       "▦",
       () => {
@@ -1399,15 +1400,7 @@ function renderWorkspace(main: HTMLElement) {
       } else row.append(el("span", "tree-toggle", ""));
       append(
         row,
-        el(
-          "span",
-          "node-icon " +
-            (n.kind === "group"
-              ? "folder" + (expanded.has(n.id) ? " opened" : "")
-              : n.blockType.toLowerCase()) +
-            (n.safety ? " safety" : ""),
-          "",
-        ),
+        blockIcon(n, expanded.has(n.id)),
         el("span", "node-name", label(n)),
       );
       row.title = pathName(p, n.id);
@@ -1992,7 +1985,7 @@ function renderNodeHeader(
   const line = el("div", "node-title-line");
   append(
     line,
-    el("span", "type-badge", n.kind === "group" ? t("group") : n.blockType),
+    n.kind === "group" ? el("span", "type-badge", t("group")) : blockIcon(n),
     el("h2", "", label(n)),
     ...(edit
       ? [button(t("edit"), () => nodeForm(n.kind, n), "button small")]
