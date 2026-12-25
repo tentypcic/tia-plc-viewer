@@ -2749,8 +2749,9 @@ function tiaDataTable(
         cell.append(toggle);
         if (link) cell.append(" ", link);
       } else {
-        const icon = html("span", "▪");
-        icon.className = "tia-member-icon";
+        const icon = html("span", type === "TAGS" ? "" : "▪");
+        icon.className = type === "TAGS" ? "tia-tag-icon" : "tia-member-icon";
+        icon.setAttribute("aria-hidden", "true");
         cell.append(icon, link || document.createTextNode(row.name));
       }
       tr.append(cell, html("td", row.datatype));

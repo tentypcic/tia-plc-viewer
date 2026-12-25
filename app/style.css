@@ -1584,22 +1584,10 @@ form > .dialog-actions {
   --ink: #3852ae;
 }
 .node-icon.udt {
-  --ink: #aa4d12;
+  --ink: #40517a;
 }
 .node-icon.tags {
-  --ink: #006d75;
-}
-.node-icon:is(.opened, .folder) {
-  min-width: 18px;
-  padding: 0;
-  background: none;
-  --ink: #a56a11;
-}
-.node-icon:is(.opened, .folder) svg {
-  width: 17px;
-  height: 17px;
-  fill: #ffdf88;
-  stroke-width: 1.2;
+  --ink: #6535bf;
 }
 :root[data-theme="dark"] .node-icon.ob {
   --ink: #d1a5ff;
@@ -1614,16 +1602,10 @@ form > .dialog-actions {
   --ink: #b6adff;
 }
 :root[data-theme="dark"] .node-icon.udt {
-  --ink: #ffb27b;
+  --ink: #c1ccf6;
 }
 :root[data-theme="dark"] .node-icon.tags {
-  --ink: #6bdddf;
-}
-:root[data-theme="dark"] .node-icon:is(.opened, .folder) {
-  --ink: #f7ce6c;
-}
-:root[data-theme="dark"] .node-icon:is(.opened, .folder) svg {
-  fill: #6b501e;
+  --ink: #c6adff;
 }
 .node-icon.safety {
   background: #ffe175;
@@ -1638,10 +1620,37 @@ form > .dialog-actions {
   width: 17px;
   height: 17px;
 }
+.node-icon.tree-symbol,
 .node-icon.plc-module {
   min-width: 20px;
   padding: 0;
   background: none;
+}
+.node-icon.tree-symbol::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: url("./plc-groups.svg") var(--column, 0%) var(--row, 0%) / 500%
+    200% no-repeat;
+}
+.tree-symbol.opened {
+  --row: 100%;
+}
+.tree-symbol.folder-program {
+  --column: 25%;
+}
+.tree-symbol.folder-variables {
+  --column: 50%;
+}
+.tree-symbol.folder-types {
+  --column: 75%;
+}
+.tree-symbol.tags {
+  --row: 100%;
+}
+.tree-symbol.udt,
+.tree-symbol.tags {
+  --column: 100%;
 }
 .node-icon.plc-module::before {
   content: "";
@@ -1659,22 +1668,22 @@ form > .dialog-actions {
 .plc-module.db {
   --offset: 100%;
 }
-.tree-row .plc-module:not(.safety)::after {
+.tree-row :is(.plc-module, .tree-symbol):not(.safety)::after {
   content: none;
 }
-.node-title-line .plc-module {
+.node-title-line :is(.plc-module, .tree-symbol) {
   gap: 6px;
 }
-.node-title-line .plc-module::before {
+.node-title-line :is(.plc-module, .tree-symbol)::before {
   width: 26px;
   height: 26px;
 }
-.node-icon.plc-module.safety {
+.node-icon:is(.plc-module, .tree-symbol).safety {
   background: #ffe175;
   padding: 0 4px;
 }
 @media (forced-colors: active) {
-  .tree-row .plc-module:not(.safety)::after {
+  .tree-row :is(.plc-module, .tree-symbol):not(.safety)::after {
     content: attr(data-label);
   }
 }
@@ -2102,4 +2111,13 @@ button.tia-reference-link {
 .network-source-body pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.tia-tag-icon {
+  display: inline-block;
+  vertical-align: middle;
+  width: 18px;
+  height: 16px;
+  margin-right: 6px;
+  background: url("./plc-tag.svg") center/contain no-repeat;
 }

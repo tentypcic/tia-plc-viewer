@@ -1276,6 +1276,21 @@ function renderSearch() {
   );
   document.querySelector(".search-wrap")!.append(panel);
 }
+const tagCounts = new WeakMap<Doc, number | null>();
+function tableSize(doc: Doc) {
+  if (!tagCounts.has(doc)) {
+    let count = null;
+    try {
+      const data = parseTia(doc.text!);
+      if (data.type === "TAGS")
+        count = data.root.getElementsByTagNameNS("*", "SW.Tags.PlcTag").length;
+    } catch {
+      /* Keep the original label if a source is unreadable. */
+    }
+    tagCounts.set(doc, count);
+  }
+  return tagCounts.get(doc);
+}
 function renderWorkspace(main: HTMLElement) {
   const p = current!;
   const aside = el("aside", "explorer");
@@ -1331,6 +1346,10 @@ function renderWorkspace(main: HTMLElement) {
   const tree = el("div", "tree-scroll");
   tree.setAttribute("role", "tree");
   tree.setAttribute("aria-label", p.name);
+  const xmlByNode = new Map<string, Doc>();
+  for (const d of p.documents)
+    if (d.text && /\.xml$/i.test(d.name) && !xmlByNode.has(d.nodeId))
+      xmlByNode.set(d.nodeId, d);
   const flat: { n: PlcNode; level: number }[] = [];
   const map = new Map<string | null, PlcNode[]>();
   for (const n of p.nodes) {
@@ -1398,10 +1417,19 @@ function renderWorkspace(main: HTMLElement) {
           ),
         );
       } else row.append(el("span", "tree-toggle", ""));
+      const source =
+        n.kind === "block" && n.blockType === "TAGS"
+          ? xmlByNode.get(n.id)
+          : undefined;
+      const total = source ? tableSize(source) : null;
       append(
         row,
         blockIcon(n, expanded.has(n.id)),
-        el("span", "node-name", label(n)),
+        el(
+          "span",
+          "node-name",
+          label(n) + (total == null ? "" : " [" + total + "]"),
+        ),
       );
       row.title = pathName(p, n.id);
       row.onclick = (e) => {
