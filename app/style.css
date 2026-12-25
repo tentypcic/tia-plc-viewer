@@ -1981,3 +1981,208 @@ button.tia-reference-link {
 .body > .app-credit {
   margin-top: auto;
 }
+
+.view-panes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.view-panes > .viewer,
+.pinned-view {
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+}
+.pinned-view {
+  background: var(--surface);
+  border-left: 3px solid var(--line);
+}
+.pinned-head,
+.xref-fields,
+.inspect-call {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.pinned-head {
+  position: sticky;
+  top: 0;
+  background: var(--surface2);
+  padding: 6px 12px;
+  z-index: 3;
+}
+.pinned-view .tia-network-tools {
+  flex-wrap: wrap;
+}
+.nav-key {
+  background: var(--surface2);
+  color: var(--text);
+  border: 0;
+  border-right: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 32px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.nav-key:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.nav-key:hover:not(:disabled),
+.xref-result.current,
+.inspect-row:hover {
+  background: var(--accentsoft);
+  color: var(--accent);
+}
+.compact-tree > .explorer,
+.compact-tree > .separator {
+  display: none;
+}
+.tia-warning {
+  margin: 8px;
+  padding: 8px 12px;
+  color: var(--danger);
+  border: 1px solid currentColor;
+}
+.tia-warning pre {
+  overflow: auto;
+  max-height: 300px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.tia-network text.xref-hit {
+  fill: var(--accent);
+  paint-order: stroke;
+  stroke: var(--accentsoft);
+  stroke-width: 4px;
+  font-weight: bold;
+}
+.reference-dock {
+  background: var(--surface);
+  border-top: 2px solid var(--accent);
+  padding: 8px 14px;
+  max-height: 34vh;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.reference-dock .xref-fields {
+  position: sticky;
+  top: -8px;
+  background: var(--surface);
+  padding: 6px 0;
+}
+.xref-fields > .field:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.xref-fields input {
+  min-width: 0;
+  width: 100%;
+}
+.reference-dock .xref-results {
+  max-height: none;
+  overflow: visible;
+}
+.inspection-sections details {
+  margin: 7px 0 7px 8px;
+  border-left: 2px solid var(--line);
+  padding-left: 6px;
+}
+.inspection-sections summary {
+  cursor: pointer;
+  background: var(--surface2);
+  padding: 9px;
+  font-weight: 600;
+}
+.inspect-row {
+  cursor: pointer;
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 9px;
+  overflow-wrap: anywhere;
+}
+.drop-ready {
+  outline: 2px dashed var(--accent);
+  outline-offset: -10px;
+}
+.page-heading h1 {
+  font-size: clamp(22px, 2vw, 29px);
+}
+@media (max-width: 760px) {
+  .tabs-bar {
+    flex-wrap: wrap;
+  }
+  .tabs-bar .tabs {
+    order: 2;
+    flex-basis: 100%;
+  }
+  .view-panes {
+    flex-direction: column;
+  }
+  .pinned-view {
+    border-top: 2px solid var(--line);
+  }
+  .view-panes > .viewer {
+    min-height: 180px;
+  }
+}
+@media (max-width: 720px) {
+  .view-panes > .viewer {
+    overflow: visible;
+  }
+  .view-panes {
+    display: block;
+  }
+  .pinned-view {
+    max-height: 70vh;
+  }
+  .pinned-head {
+    top: 0;
+  }
+}
+.tia-view details[data-network] {
+  position: relative;
+}
+.network-source.button {
+  display: block;
+  margin: 4px 8px 0 auto;
+  padding: 3px 8px;
+  font-size: 11px;
+  background: var(--surface);
+  color: var(--accent);
+  border: 1px solid var(--line);
+}
+.network-source-body {
+  margin: 8px 12px;
+  max-height: 300px;
+  overflow: auto;
+  background: var(--surface);
+  font-size: 12px;
+}
+.network-source-body table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.network-source-body td,
+.network-source-body th {
+  text-align: left;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.network-source-body td:last-child {
+  font-family: Consolas, monospace;
+}
+.network-source-body pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

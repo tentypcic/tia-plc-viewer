@@ -136,7 +136,7 @@ const pl = {
   codeHelp:
     "Podgląd składni SCL jest leksykalny. Nie wykonuje kodu ani nie sprawdza poprawności programu.",
   importHint:
-    "JSON: nowy lub starszy format. ZIP: kopia Viewer lub eksport TIA XML z folderami. Maks. 250 MiB pliku, 500 MiB po rozpakowaniu.",
+    "Wybierz pojedynczy XML lub SCL (do 50 MiB), eksport VCI w ZIP lub kopię Viewer w ZIP albo JSON. Limit ZIP wynosi 250 MiB i 500 MiB po rozpakowaniu.",
   noLegacy: "Brak kopii danych sprzed migracji.",
   openTabs: "Otwarte dokumenty",
   closeOtherTabs: "Zamknij pozostałe",
@@ -284,7 +284,7 @@ const en: Record<keyof typeof pl, string> = {
   codeHelp:
     "SCL highlighting is lexical. It does not execute or validate PLC programs.",
   importHint:
-    "JSON: current or legacy format. ZIP: Viewer backup or TIA XML export with folders. Max 250 MiB file, 500 MiB unpacked.",
+    "Choose one XML or SCL file (up to 50 MiB), a VCI ZIP, or a ZIP or JSON backup. ZIP limit is 250 MiB and 500 MiB unpacked.",
   noLegacy: "No pre-migration backup.",
   openTabs: "Open documents",
   closeOtherTabs: "Close other tabs",

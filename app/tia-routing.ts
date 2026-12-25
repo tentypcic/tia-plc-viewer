@@ -85,7 +85,13 @@ export function diagramRouter(
           x <= Math.max(c.x, d.x) &&
           y >= Math.min(c.y, d.y) &&
           y <= Math.max(c.y, d.y)
-            ? 20
+            ? // Avoid a false T junction near the end of an unrelated wire.
+              Math.min(
+                Math.hypot(x - c.x, y - c.y),
+                Math.hypot(x - d.x, y - d.y),
+              ) < 6
+              ? 800
+              : 135
             : 0)
         );
       }, 0);
